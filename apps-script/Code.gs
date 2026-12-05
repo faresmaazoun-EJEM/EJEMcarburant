@@ -97,7 +97,8 @@ function connexion_(q) {
       ? { echecs: 0, bloque_jusqua: new Date(maintenant.getTime() + 15 * 60000).toISOString() } : { echecs: echecs });
     throw new Error(echecs >= 5 ? 'Trop d\'essais : compte bloqué 15 minutes' : 'E-mail ou code incorrect (' + (5 - echecs) + ' essais restants)');
   }
-  majLigne_('Chauffeurs', 'email', email, { echecs: 0, bloque_jusqua: '' });
+  // PIN juste : on le garde pour l'admin (rattrape les PIN donnés avant que l'admin les affiche).
+  majLigne_('Chauffeurs', 'email', email, { echecs: 0, bloque_jusqua: '', pin: String(q.pin) });
   var jeton = Utilities.getUuid();
   ajouter_('Sessions', { jeton: jeton, email: email, expire: new Date(maintenant.getTime() + 30 * 86400000).toISOString() });
   var r = accueil_({ jeton: jeton });
