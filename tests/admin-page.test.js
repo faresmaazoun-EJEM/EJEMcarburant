@@ -45,7 +45,7 @@ test('admin : les 6 onglets, sur PC et téléphone, et les bons appels serveur',
     await p.goto('file://' + path.join(__dirname, '../apps-script/Admin.html'));
     await p.waitForSelector('text=Iveco Daily 35C15');
     assert.ok(await p.isVisible('text=Vidange dans 81 km'));
-    for (const [o, texte] of [['c', '4821'], ['a', 'Lu par l\'IA'], ['t', 'Par véhicule'], ['r', 'Écart 64,500 DT'], ['p', 'Commerciale Total']]) {
+    for (const [o, texte] of [['c', '4821'], ['a', 'Lu par l\'IA'], ['h', 'opérations'], ['t', 'Par véhicule'], ['r', 'Écart 64,500 DT'], ['p', 'Commerciale Total']]) {
       await p.click(`[data-o="${o}"]`);
       await p.waitForSelector(`text=${texte}`);
       const sw = await p.evaluate(() => document.documentElement.scrollWidth);

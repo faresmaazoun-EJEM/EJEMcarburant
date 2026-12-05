@@ -85,12 +85,12 @@ function alerte(t, bon) { flash = (bon ? '' : '!') + t; rendre(); }
 function bandeau() { if (!flash) return ''; const b = flash[0] === '!', t = b ? flash.slice(1) : flash; flash = ''; return `<div class="msg ${b ? 'bad' : 'ok'}">${esc(t)}</div>`; }
 async function charger() { D = await srv('adminDonnees'); rendre(); }
 
-const ONGLETS = [['v', 'Véhicules'], ['c', 'Chauffeurs'], ['a', 'Pleins à vérifier'], ['t', 'Tableau de bord'], ['r', 'Recharges du mois'], ['p', 'Paramètres']];
+const ONGLETS = [['v', 'Véhicules'], ['c', 'Chauffeurs'], ['a', 'Pleins à vérifier'], ['h', 'Historique'], ['t', 'Tableau de bord'], ['r', 'Recharges du mois'], ['p', 'Paramètres']];
 function rendre() {
   const n = D.pleins.filter((p) => p.statut === 'À vérifier').length;
   $('tabs').innerHTML = ONGLETS.map(([k, t]) => `<button data-o="${k}" class="${k === onglet ? 'on' : ''}">${t}${k === 'a' && n ? `<span class="cnt">${n}</span>` : ''}</button>`).join('');
   document.querySelectorAll('[data-o]').forEach((b) => b.onclick = () => { onglet = b.dataset.o; rendre(); });
-  ({ v: vehicules, c: chauffeurs, a: aVerifier, t: tableau, r: recharges, p: parametres })[onglet]();
+  ({ v: vehicules, c: chauffeurs, a: aVerifier, h: historique, t: tableau, r: recharges, p: parametres })[onglet]();
 }
 const conducteur = (v) => D.chauffeurs.find((c) => c.email === v.chauffeur_email && c.statut === 'Actif');
 const vehiculeDe = (id) => D.vehicules.find((v) => String(v.id) === String(id));
@@ -209,6 +209,33 @@ async function aVerifier() {
     await srv('adminDecision', x.id, b.dataset.d, v, $('why').value); flash = 'Plein ' + ({ valider: 'validé', corriger: 'corrigé et validé', rejeter: 'rejeté : le chauffeur est prévenu par e-mail' })[b.dataset.d] + '.'; sel.a = null; await charger();
   });
   if (!photos[x.id]) { photos[x.id] = await srv('adminPhotos', x.id); if (onglet === 'a' && sel.a === x.id) aVerifier(); }
+}
+
+/* ---------- Historique : toutes les opérations, par véhicule et par mois ---------- */
+const hf = { v: '', m: '' };
+async function historique() {
+  const mois = [...new Set(D.pleins.map((p) => p.mois))].sort().reverse();
+  if (!hf.m) hf.m = mois[0] || '';
+  const L = D.pleins.filter((p) => (!hf.v || String(p.vehicule_id) === hf.v) && (hf.m === 'tout' || p.mois === hf.m)).sort((a, b) => a.date < b.date ? 1 : -1);
+  const ch = (e) => D.chauffeurs.find((c) => c.email === e);
+  const x = L.find((p) => p.id === sel.h);
+  const tot = L.filter((p) => p.statut !== 'Rejeté').reduce((t, p) => t + p.montant, 0);
+  $('page').innerHTML = `<div class="cp"><h1>Historique</h1>
+   <select id="hv"><option value="">Tous les véhicules</option>${D.vehicules.map((v) => `<option value="${v.id}" ${String(v.id) === hf.v ? 'selected' : ''}>${esc(v.nom + ' · ' + v.immat)}</option>`).join('')}</select>
+   <select id="hm">${mois.map((m) => `<option value="${m}" ${m === hf.m ? 'selected' : ''}>${nomMois(m)}</option>`).join('')}<option value="tout" ${hf.m === 'tout' ? 'selected' : ''}>Tout</option></select></div>
+  <div class="wrap">${bandeau()}<div class="card"><div class="mut">${L.length} opérations · ${nf(tot, 3)} DT</div>
+   <div class="tw"><table><thead><tr><th>Date</th><th>Véhicule</th><th>Chauffeur</th><th>Type</th><th>Litres</th><th>Montant</th><th>Compteur</th><th>Statut</th><th>Source</th></tr></thead><tbody>
+   ${L.map((p) => { const v = vehiculeDe(p.vehicule_id) || {}, c = ch(p.chauffeur_email), odoo = String(p.id).startsWith('odoo-');
+     return `<tr data-h="${esc(p.id)}" style="cursor:pointer${p === x ? ';background:var(--bg)' : ''}"><td>${fd(p.date)}</td><td>${esc(v.nom || '')}</td><td>${esc(c ? c.prenom : '–')}</td><td>${esc(p.type)}</td><td>${nf(p.litres, 1)}${odoo ? '*' : ''}</td><td>${nf(p.montant, 3)}</td><td>${nf(p.compteur)}</td>
+      <td><span class="pill ${p.statut === 'Validé' ? 'ok' : p.statut === 'Rejeté' ? 'bad' : 'warn'}">${esc(p.statut)}</span></td><td class="mut">${odoo ? (String(p.id).startsWith('odoo-t') ? 'Ticket ICS' : 'Odoo Parc auto') : 'Appli'}</td></tr>
+      ${p === x ? `<tr><td colspan="9"><div class="big2">${photos[p.id] ? (photos[p.id].ticket || photos[p.id].compteur ? `${photos[p.id].ticket ? `<img src="${photos[p.id].ticket}" alt="Ticket">` : ''}${photos[p.id].compteur ? `<img src="${photos[p.id].compteur}" alt="Compteur">` : ''}` : '<div class="mut">Pas de photo pour cette opération.</div>') : '<div class="mut">Chargement des photos…</div>'}</div>${p.station ? `<div class="mut">${esc(p.station)}</div>` : ''}</td></tr>` : ''}`; }).join('')}
+   </tbody></table></div><p class="mut">* litres estimés (montant / 2,205) pour l'historique importé d'Odoo. Clique sur une ligne pour voir les photos.</p></div></div>`;
+  $('hv').onchange = (e) => { hf.v = e.target.value; historique(); };
+  $('hm').onchange = (e) => { hf.m = e.target.value; historique(); };
+  document.querySelectorAll('[data-h]').forEach((r) => r.onclick = async () => {
+    sel.h = sel.h === r.dataset.h ? null : r.dataset.h; historique();
+    const id = sel.h; if (id && !photos[id]) { photos[id] = await srv('adminPhotos', id); if (onglet === 'h' && sel.h === id) historique(); }
+  });
 }
 
 /* ---------- Tableau de bord (écran 7) ---------- */
