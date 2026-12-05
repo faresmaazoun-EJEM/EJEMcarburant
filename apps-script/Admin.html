@@ -140,7 +140,7 @@ function vehicules() {
    </div><div class="mut">Renouvelé = change la date et Enregistrer. Alertes par e-mail à J-30, J-7 et à l'échéance.</div>
    <h3>Vidange</h3><div class="grp">
     ${f('Intervalle (' + v.unite + ')', inp('vid_intervalle', v.vid_intervalle, 'number'))}${f('Huiles', inp('huile', v.huile))}
-    ${f('Dernière vidange', `<span class="ro">${nf(v.vid_compteur)} ${v.unite}</span> <span class="mut">${fd(v.vid_date)}</span>`)}${v.id ? f('Prochaine', `<span class="pill ${v.vidange.etat}">${nf(v.vidange.prochaine)} ${v.unite} · reste ${nf(v.vidange.reste)}</span>`) : ''}
+    ${f('Dernière vidange (' + v.unite + ')', inp('vid_compteur', v.vid_compteur, 'number'))}${f('Date dernière vidange', inp('vid_date', v.vid_date, 'date'))}${v.id ? f('Prochaine', `<span class="pill ${v.vidange.etat}">${nf(v.vidange.prochaine)} ${v.unite} · reste ${nf(v.vidange.reste)}</span>`) : ''}
    </div>
    ${v.id ? `<div class="inl noprint" style="margin-top:8px"><span class="mut">Vidange faite :</span><input type="date" id="vd" value="${D.aujourdhui}"><input id="vc" placeholder="Compteur" style="width:120px"><button class="b s" id="vok">Enregistrer la vidange</button></div>` : ''}
   </div>` : '<div class="card mut">Aucun véhicule. Clique sur Nouveau véhicule.</div>'}</div></div>`;
@@ -167,10 +167,10 @@ function chauffeurs() {
     ${f('Prénom', inp('prenom', x.prenom))}${f('Nom', inp('nom', x.nom))}
     ${f('E-mail (connexion + copies)', inp('email', x.email, 'email'))}${f('Téléphone', inp('tel', x.tel))}
     ${f('Véhicule', `<select data-k="vehicule_id"><option value="">—</option>${D.vehicules.filter((v) => v.statut !== 'Retiré').map((v) => `<option value="${v.id}" ${String(v.id) === String(x.vehicule_id) ? 'selected' : ''}>${esc(v.nom + ' · ' + v.immat)}</option>`).join('')}</select>`)}
-    ${x.nouveau ? '' : f('Code PIN', `<span class="inl"><input id="np" inputmode="numeric" placeholder="4 à 6 chiffres" style="width:130px"><button class="b" id="pok">${x.pin ? 'Changer' : 'Définir'}</button></span>`)}
+    ${x.nouveau ? '' : f('Code PIN', `<span class="inl">${x.code ? `<b style="font-size:18px;letter-spacing:2px">${esc(x.code)}</b>` : ''}<input id="np" inputmode="numeric" placeholder="4 à 6 chiffres" style="width:130px"><button class="b" id="pok">${x.pin ? 'Changer' : 'Définir'}</button></span>`)}
    </div>
    <h3>Permis</h3><div class="grp">${f('Catégorie', inp('permis_cat', x.permis_cat))}${f('Expiration', inp('permis_exp', x.permis_exp, 'date'))}${f('Remarque', inp('remarque', x.remarque))}</div>
-   <p class="mut">5 PIN faux = compte bloqué 15 min. Le PIN n'est jamais affiché ni stocké en clair : transmets-le de vive voix.${x.nouveau ? ' Enregistre d\'abord, puis définis le PIN.' : ''}</p>
+   <p class="mut">5 PIN faux = compte bloqué 15 min. Le PIN est visible ici seulement (comptes ejem.tn).${x.nouveau ? ' Enregistre d\'abord, puis définis le PIN.' : ''}</p>
   </div>` : '<div class="card mut">Aucun chauffeur.</div>'}</div></div>`;
   document.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => { sel.c = b.dataset.c; chauffeurs(); });
   $('nc').onclick = () => { sel.c = 'nouveau'; chauffeurs(); };

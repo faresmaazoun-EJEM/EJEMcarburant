@@ -39,7 +39,7 @@ function adminDonnees() {
   var chauffeurs = lire_onglet_('Chauffeurs').map(function (c) {
     var bloque = c.bloque_jusqua && new Date(c.bloque_jusqua) > new Date();
     return { email: c.email, prenom: c.prenom, nom: c.nom, tel: c.tel, vehicule_id: String(c.vehicule_id), statut: c.statut, bloque: !!bloque,
-      echecs: +c.echecs || 0, permis_cat: c.permis_cat, permis_exp: fmt_(c.permis_exp), remarque: c.remarque, pin: !!c.pin_hash };
+      echecs: +c.echecs || 0, permis_cat: c.permis_cat, permis_exp: fmt_(c.permis_exp), remarque: c.remarque, pin: !!c.pin_hash, code: c.pin ? String(c.pin) : '' };
   });
   var pleins = lire_onglet_('Pleins').map(function (r) {
     r.date = fmt_(r.date); r.mois = fmt_(r.mois).slice(0, 7);

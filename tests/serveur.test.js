@@ -19,7 +19,8 @@ test('connexion, lecture IA, plein validé automatiquement, e-mail, historique',
   const c = g.appel({ action: 'connexion', email: ' NIDHAL@ejem.tn', pin: '1234' });
   assert.equal(c.ok, true, c.erreur);
   assert.equal(c.vehicule.age, 3); assert.equal(c.vehicule.carte, '0602'); assert.equal(c.vidange.etat, 'warn');
-  assert.equal(g.feuilles.Chauffeurs.d[1].indexOf('1234'), -1, 'le PIN ne doit pas être stocké en clair');
+  assert.equal(g.trouver_('Chauffeurs', 'email', 'nidhal@ejem.tn').pin, '1234', 'PIN gardé pour l\'admin');
+  assert.equal(JSON.stringify(c).includes('1234'), false, 'le PIN ne repart jamais vers la page chauffeur');
 
   const lu = g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo });
   assert.equal(lu.lu.montant, 134.946);

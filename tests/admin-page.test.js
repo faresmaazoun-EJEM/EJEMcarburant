@@ -12,7 +12,7 @@ const DONNEES = {
     { id: '5', nom: 'Chariot Hangcha 30', immat: 'ES 36252', type: 'chariot', unite: 'h', chauffeur_email: 'louay@ejem.tn', annee_modele: '2022', age: 4, compteur: '977', objectif: '3', carte: '791351009788000503', solde_desire: '230', solde: '247.701', vid_intervalle: '250', vid_compteur: '977', statut: 'Actif', vidange: { prochaine: 1227, reste: 250, etat: 'ok' } }
   ],
   chauffeurs: [
-    { email: 'nidhal@ejem.tn', prenom: 'Nidhal', nom: 'Zouaoui', vehicule_id: '3', statut: 'Actif', pin: true, bloque: true },
+    { email: 'nidhal@ejem.tn', prenom: 'Nidhal', nom: 'Zouaoui', vehicule_id: '3', statut: 'Actif', pin: true, code: '4821', bloque: true },
     { email: 'louay@ejem.tn', prenom: 'Louay', nom: 'Ben Hareb', vehicule_id: '5', statut: 'Actif', pin: false }
   ],
   pleins: [
@@ -45,7 +45,7 @@ test('admin : les 6 onglets, sur PC et téléphone, et les bons appels serveur',
     await p.goto('file://' + path.join(__dirname, '../apps-script/Admin.html'));
     await p.waitForSelector('text=Iveco Daily 35C15');
     assert.ok(await p.isVisible('text=Vidange dans 81 km'));
-    for (const [o, texte] of [['c', 'PIN à définir'], ['a', 'Lu par l\'IA'], ['t', 'Par véhicule'], ['r', 'Écart 64,500 DT'], ['p', 'Commerciale Total']]) {
+    for (const [o, texte] of [['c', '4821'], ['a', 'Lu par l\'IA'], ['t', 'Par véhicule'], ['r', 'Écart 64,500 DT'], ['p', 'Commerciale Total']]) {
       await p.click(`[data-o="${o}"]`);
       await p.waitForSelector(`text=${texte}`);
       const sw = await p.evaluate(() => document.documentElement.scrollWidth);
@@ -61,9 +61,10 @@ test('admin : les 6 onglets, sur PC et téléphone, et les bons appels serveur',
       assert.equal(cl[1][0], '2026-11');
       assert.deepEqual(cl[1][1].map((l) => [l.vehicule_id, l.montant, l.force]), [['3', 274, true], ['5', 183, false]]);
       await p.screenshot({ path: path.join(__dirname, 'admin-recharges.png'), fullPage: true });
-      await p.click('[data-o="v"]'); await p.fill('[data-k="reservoir"]', '95'); await p.click('#save');
+      await p.click('[data-o="v"]'); await p.fill('[data-k="reservoir"]', '95'); await p.fill('[data-k="vid_compteur"]', '110500'); await p.click('#save');
       await p.waitForSelector('text=Véhicule enregistré');
       assert.equal(appels.find((a) => a[0] === 'adminEnregistrerVehicule')[1][0].reservoir, '95');
+      assert.equal(appels.find((a) => a[0] === 'adminEnregistrerVehicule')[1][0].vid_compteur, '110500');
     }
     await p.close();
   }

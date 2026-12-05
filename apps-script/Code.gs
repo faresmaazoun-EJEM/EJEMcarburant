@@ -12,7 +12,7 @@ var ONGLETS = {
     'vid_intervalle', 'vid_compteur', 'vid_date', 'huile', 'doc_visite', 'doc_assurance', 'assureur', 'doc_vignette',
     'photo_id', 'odoo_id', 'statut', 'retrait_motif'],
   Chauffeurs: ['email', 'prenom', 'nom', 'tel', 'vehicule_id', 'pin_hash', 'sel', 'statut', 'echecs', 'bloque_jusqua',
-    'permis_cat', 'permis_exp', 'remarque'],
+    'permis_cat', 'permis_exp', 'remarque', 'pin'],
   Pleins: ['id', 'envoye_le', 'date', 'mois', 'vehicule_id', 'chauffeur_email', 'type', 'station', 'litres', 'prix',
     'montant', 'carte', 'compteur', 'solde_lu', 'ia', 'corrige', 'statut', 'alertes', 'photo_ticket', 'photo_compteur',
     'motif', 'envoye_odoo'],
@@ -58,11 +58,11 @@ function installer() {
   Logger.log('Registre : ' + ss.getUrl());
 }
 
-/** Fixe ou change le PIN d'un chauffeur (utilisé par l'admin). Le PIN n'est jamais stocké en clair. */
+/** Fixe ou change le PIN d'un chauffeur. Le hash sert à la connexion ; le PIN est aussi gardé pour l'admin (demande de Fares : le registre est privé). */
 function definirPin(email, pin) {
   if (!/^\d{4,6}$/.test(String(pin))) throw new Error('Le PIN doit faire 4 à 6 chiffres');
   var sel = Utilities.getUuid();
-  majLigne_('Chauffeurs', 'email', norm_(email), { pin_hash: hash_(sel, pin), sel: sel, echecs: 0, bloque_jusqua: '' });
+  majLigne_('Chauffeurs', 'email', norm_(email), { pin_hash: hash_(sel, pin), sel: sel, pin: String(pin), echecs: 0, bloque_jusqua: '' });
 }
 
 /* ---------- Point d'entrée de la page chauffeur ---------- */
