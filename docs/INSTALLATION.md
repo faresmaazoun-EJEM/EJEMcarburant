@@ -12,7 +12,7 @@ Pourquoi : c'est le serveur gratuit qui reçoit les pleins, range les photos et 
    - `appsscript.json` ← [apps-script/appsscript.json](../apps-script/appsscript.json)
    - `Code.gs` ← [apps-script/Code.gs](../apps-script/Code.gs)
    - `Logique.gs` (bouton **+** › Script, nom `Logique`) ← [apps-script/Logique.gs](../apps-script/Logique.gs)
-   - `Admin.gs` (bouton **+** › Script, nom `Admin`) ← [apps-script/Admin.gs](../apps-script/Admin.gs)
+   - `Gestion.gs` (bouton **+** › Script, nom `Gestion` : Google refuse un .gs et un .html de même nom) ← [apps-script/Admin.gs](../apps-script/Admin.gs)
    - `Admin.html` (bouton **+** › HTML, nom `Admin`) ← [apps-script/Admin.html](../apps-script/Admin.html)
    - `Donnees.gs` (bouton **+** › Script, nom `Donnees`) ← fichier privé fourni dans le fil du projet (pas sur GitHub)
 4. **Enregistrer** (icône disquette).
