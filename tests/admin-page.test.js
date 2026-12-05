@@ -1,0 +1,72 @@
+// Page d'administration dans Chromium, avec google.script.run simulé : chaque écran s'affiche et appelle le bon serveur.
+const test = require('node:test');
+const assert = require('node:assert');
+const path = require('path');
+const { chromium } = require('playwright');
+
+const DONNEES = {
+  aujourdhui: '2026-12-05', moisClos: [], moi: 'fares@ejem.tn', registre: 'https://sheet', cles: { gemini: true, mistral: false, odoo: false },
+  params: { email_notif: 'vehicule@ejem.tn', ia_modele: 'gemini-flash-latest', commerciale_total: '', commerciale_total_email: '', odoo_url: '', odoo_db: '', odoo_type_carburant: '' },
+  vehicules: [
+    { id: '3', nom: 'Iveco Daily 35C15', immat: '4212 TU 240', type: 'camion', unite: 'km', chauffeur_email: 'nidhal@ejem.tn', annee_modele: '2023', age: 3, compteur: '116119', reservoir: '90', objectif: '14.5', carte: '791351009788000602', solde_desire: '1500', solde: '1226.016', solde_date: '2026-12-05', vid_intervalle: '10000', vid_compteur: '106200', doc_assurance: '2026-12-28', statut: 'Actif', vidange: { prochaine: 116200, reste: 81, etat: 'warn' } },
+    { id: '5', nom: 'Chariot Hangcha 30', immat: 'ES 36252', type: 'chariot', unite: 'h', chauffeur_email: 'louay@ejem.tn', annee_modele: '2022', age: 4, compteur: '977', objectif: '3', carte: '791351009788000503', solde_desire: '230', solde: '247.701', vid_intervalle: '250', vid_compteur: '977', statut: 'Actif', vidange: { prochaine: 1227, reste: 250, etat: 'ok' } }
+  ],
+  chauffeurs: [
+    { email: 'nidhal@ejem.tn', prenom: 'Nidhal', nom: 'Zouaoui', vehicule_id: '3', statut: 'Actif', pin: true, bloque: true },
+    { email: 'louay@ejem.tn', prenom: 'Louay', nom: 'Ben Hareb', vehicule_id: '5', statut: 'Actif', pin: false }
+  ],
+  pleins: [
+    { id: 'a1', envoye_le: '2026-11-03T08:00:00Z', date: '2026-11-03', mois: '2026-11', vehicule_id: '3', chauffeur_email: 'nidhal@ejem.tn', type: 'Carburant', litres: 60, prix: 2.205, montant: 132.3, compteur: 115000, statut: 'Validé', alertes: '' },
+    { id: 'a2', envoye_le: '2026-12-03T08:00:00Z', date: '2026-12-03', mois: '2026-12', vehicule_id: '3', chauffeur_email: 'nidhal@ejem.tn', type: 'Carburant', litres: 61.2, prix: 2.205, montant: 124.946, compteur: 115500, statut: 'À vérifier', alertes: 'Montant incohérent : 61.2 L × 2.205 = 134.946 DT', ia: '{"montant":134.946,"litres":61.2}', corrige: 'oui' }
+  ],
+  recharges: []
+};
+const RECHARGES = [{ id: '3', nom: 'Iveco Daily 35C15', immat: '4212 TU 240', carte: '0602', solde_desire: 1500, solde: 1226.016, solde_date: '2026-12-05', attendu: 1290.5, ecart: 64.5, tickets: 2, bloque: true, besoin: 274 },
+  { id: '5', nom: 'Chariot Hangcha 30', immat: 'ES 36252', carte: '0503', solde_desire: 230, solde: 47.701, solde_date: '2026-12-02', attendu: null, ecart: 0, tickets: 0, bloque: false, besoin: 183 }];
+
+test('admin : les 6 onglets, sur PC et téléphone, et les bons appels serveur', async () => {
+  const b = await chromium.launch(), erreurs = [];
+  try {
+  for (const largeur of [1280, 400]) {
+    const p = await b.newPage({ viewport: { width: largeur, height: 900 } }), appels = [];
+    p.on('pageerror', (e) => erreurs.push(largeur + ' ' + e.message));
+    p.on('dialog', (d) => d.accept()); p.setDefaultTimeout(8000);
+    await p.route('https://**', (r) => r.abort());
+    p.on('console', (m) => process.env.DBG && console.log(m.text()));
+    await p.exposeFunction('serveur', (f, args) => {
+      appels.push([f, args]);
+      return { adminDonnees: DONNEES, adminRecharges: RECHARGES, adminPhotos: { ticket: '', compteur: '' }, adminCA: null, adminScores: [{ id: '3', score: 82 }],
+        adminCloturer: { numero: 'OR-2026-12', pdf: 'https://drive/pdf', lignes: 1, odoo: { envoyes: 0, erreur: 'Odoo non configuré' } } }[f] ?? '3';
+    });
+    await p.addInitScript(() => {
+      const run = (ok, ko) => new Proxy({}, { get: (_, k) => k === 'withSuccessHandler' ? (f) => run(f, ko) : k === 'withFailureHandler' ? (f) => run(ok, f) : (...a) => window.serveur(k, a).then((r) => ok && ok(r)) });
+      window.google = { script: { get run() { return run(null, null); } } };
+    });
+    await p.goto('file://' + path.join(__dirname, '../apps-script/Admin.html'));
+    await p.waitForSelector('text=Iveco Daily 35C15');
+    assert.ok(await p.isVisible('text=Vidange dans 81 km'));
+    for (const [o, texte] of [['c', 'PIN à définir'], ['a', 'Lu par l\'IA'], ['t', 'Par véhicule'], ['r', 'Écart 64,500 DT'], ['p', 'Commerciale Total']]) {
+      await p.click(`[data-o="${o}"]`);
+      await p.waitForSelector(`text=${texte}`);
+      const sw = await p.evaluate(() => document.documentElement.scrollWidth);
+      assert.ok(sw <= largeur, `onglet ${o} déborde à ${largeur}px (${sw})`);
+    }
+    if (largeur === 1280) {
+      await p.click('[data-o="t"]'); await p.waitForSelector('text=82 / 100');
+      await p.click('[data-o="r"]'); await p.waitForSelector('text=Recharger quand même');
+      await p.click('[data-f="3"]');
+      await p.click('#go');
+      await p.waitForSelector('text=Fait en un clic');
+      const cl = appels.find((a) => a[0] === 'adminCloturer');
+      assert.equal(cl[1][0], '2026-11');
+      assert.deepEqual(cl[1][1].map((l) => [l.vehicule_id, l.montant, l.force]), [['3', 274, true], ['5', 183, false]]);
+      await p.screenshot({ path: path.join(__dirname, 'admin-recharges.png'), fullPage: true });
+      await p.click('[data-o="v"]'); await p.fill('[data-k="reservoir"]', '95'); await p.click('#save');
+      await p.waitForSelector('text=Véhicule enregistré');
+      assert.equal(appels.find((a) => a[0] === 'adminEnregistrerVehicule')[1][0].reservoir, '95');
+    }
+    await p.close();
+  }
+  } finally { await b.close(); }
+  assert.deepEqual(erreurs, []);
+});

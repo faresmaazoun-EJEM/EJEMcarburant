@@ -30,7 +30,7 @@ function google(aujourdhui, extra) {
     getSheets: () => Object.values(feuilles), deleteSheet() {}
   };
   const dossier = (id) => ({ getId: () => id, getFoldersByName: () => ({ hasNext: () => false }), createFolder: (n) => dossier(n),
-    createFile: (b) => { const fid = 'F' + Object.keys(fichiers).length; fichiers[fid] = b; return { getId: () => fid, getBlob: () => b }; } });
+    createFile: (b) => { const fid = 'F' + Object.keys(fichiers).length; fichiers[fid] = b; return { getId: () => fid, getBlob: () => b, getUrl: () => 'https://drive/' + fid }; } });
   const ctx = {
     console, JSON, Math, Date, String, Number, Object, Array, parseFloat, isNaN, Error,
     SpreadsheetApp: { create: () => ss, openById: () => ss },
@@ -38,7 +38,7 @@ function google(aujourdhui, extra) {
     DriveApp: { createFolder: () => dossier('D'), getFolderById: () => dossier('D'), getFileById: (id) => ({ getBlob: () => fichiers[id] }) },
     Utilities: {
       getUuid: () => crypto.randomUUID(), base64Decode: (s) => Buffer.from(s, 'base64'), base64Encode: (b) => Buffer.from(b).toString('base64'),
-      newBlob: (bytes, type, name) => ({ bytes, type, name, getBytes: () => bytes }),
+      newBlob: function blob(bytes, type, name) { const b = { bytes, type, name, getBytes: () => Buffer.from(bytes), getAs: (t) => blob(bytes, t, name), setName: (n) => { b.name = n; return b; } }; return b; },
       DigestAlgorithm: { SHA_256: 'sha256' }, computeDigest: (a, s) => crypto.createHash(a).update(s).digest(),
       formatDate: (d) => d.toISOString().slice(0, 10)
     },
@@ -46,11 +46,13 @@ function google(aujourdhui, extra) {
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ t, setMimeType() { return this; } }) },
     ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: () => ({ timeBased: () => ({ atHour: () => ({ everyDays: () => ({ inTimezone: () => ({ create() {} }) }) }) }) }) },
     CacheService: { getScriptCache: () => ({ get: () => null, put() {} }) },
-    UrlFetchApp: { fetch: () => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ date: '2026-12-04', litres: 61.2, prix: 2.205, montant: 134.946, carte: '0602', solde: 1091.07, compteur: 116119 }) }] } }] }) }) },
+    Session: { getActiveUser: () => ({ getEmail: () => ctx.utilisateur || '' }) },
+    HtmlService: { createHtmlOutput: (h) => ({ html: h }), createHtmlOutputFromFile: (f) => { const o = { fichier: f, setTitle: () => o, addMetaTag: () => o, setFaviconUrl: () => o }; return o; } },
+    UrlFetchApp: { fetch: (u, o) => ctx.reseau ? ctx.reseau(u, o) : ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ date: '2026-12-04', litres: 61.2, prix: 2.205, montant: 134.946, carte: '0602', solde: 1091.07, compteur: 116119 }) }] } }] }) }) },
     Logger: { log() {} }
   };
   vm.createContext(ctx);
-  ['Logique.gs', 'Code.gs'].concat(extra || []).forEach((f) => vm.runInContext(fs.readFileSync(f.includes('/') ? f : __dirname + '/../apps-script/' + f, 'utf8'), ctx));
+  ['Logique.gs', 'Code.gs', 'Admin.gs'].concat(extra || []).forEach((f) => vm.runInContext(fs.readFileSync(f.includes('/') ? f : __dirname + '/../apps-script/' + f, 'utf8'), ctx));
   vm.runInContext(`aujourdhui_ = function () { return '${aujourdhui}'; }`, ctx);
   ctx.appel = (q) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(q) } }).t);
   ctx.mails = mails; ctx.feuilles = feuilles; ctx.props = props;

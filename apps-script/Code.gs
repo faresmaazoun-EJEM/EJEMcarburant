@@ -81,9 +81,8 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function doGet() {
-  return ContentService.createTextOutput('EJEM Carburant : serveur en ligne.');
-}
+/** Ouvre l'administration (réservée aux comptes ejem.tn, voir Admin.gs). */
+function doGet() { return pageAdmin_(); }
 
 /* ---------- Connexion ---------- */
 
