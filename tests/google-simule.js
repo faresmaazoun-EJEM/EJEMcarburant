@@ -36,6 +36,7 @@ function google(aujourdhui, extra) {
     SpreadsheetApp: { create: () => ss, openById: () => ss },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
     DriveApp: { createFolder: () => dossier('D'), getFolderById: () => dossier('D'), getFileById: (id) => ({ getBlob: () => fichiers[id] }) },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     Utilities: {
       getUuid: () => crypto.randomUUID(), base64Decode: (s) => Buffer.from(s, 'base64'), base64Encode: (b) => Buffer.from(b).toString('base64'),
       newBlob: function blob(bytes, type, name) { const b = { bytes, type, name, getBytes: () => Buffer.from(bytes), getAs: (t) => blob(bytes, t, name), setName: (n) => { b.name = n; return b; } }; return b; },

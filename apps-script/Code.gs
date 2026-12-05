@@ -316,11 +316,16 @@ function lire_onglet_(nom) {
   return val.map(function (l) { var o = {}; t.forEach(function (k, i) { o[k] = l[i]; }); return o; });
 }
 function trouver_(nom, col, val) { return lire_onglet_(nom).filter(function (o) { return String(o[col]) === String(val); })[0]; }
-function ajouter_(nom, o) { feuille_(nom).appendRow(ONGLETS[nom].map(function (k) { return o[k] === undefined ? '' : o[k]; })); }
+// appendRow ignore le format texte : « 14.5 » deviendrait le 14 mai. On écrit en texte, sous verrou pour ne pas écraser une ligne.
+function ajouter_(nom, o) {
+  var f = feuille_(nom), l = ONGLETS[nom].map(function (k) { return o[k] === undefined ? '' : String(o[k]); }), verrou = LockService.getScriptLock();
+  verrou.waitLock(20000);
+  try { f.getRange(f.getLastRow() + 1, 1, 1, l.length).setNumberFormat('@').setValues([l]); } finally { verrou.releaseLock(); }
+}
 function majLigne_(nom, col, val, champs) {
   var f = feuille_(nom), d = f.getDataRange().getValues(), t = d[0], ic = t.indexOf(col);
   for (var i = 1; i < d.length; i++) if (String(d[i][ic]) === String(val)) {
-    Object.keys(champs).forEach(function (k) { f.getRange(i + 1, t.indexOf(k) + 1).setValue(champs[k]); });
+    Object.keys(champs).forEach(function (k) { f.getRange(i + 1, t.indexOf(k) + 1).setNumberFormat('@').setValue(champs[k] === undefined ? '' : String(champs[k])); });
     return;
   }
   throw new Error('Introuvable : ' + nom + ' ' + val);
@@ -334,7 +339,7 @@ function params_() { var o = {}; try { lire_onglet_('Parametres').forEach(functi
 function ecrireParams_(p) {
   var f = feuille_('Parametres'); f.getRange(2, 1, Math.max(1, f.getLastRow()), 2).clearContent();
   var l = Object.keys(p).map(function (k) { return [k, p[k]]; });
-  f.getRange(2, 1, l.length, 2).setValues(l);
+  f.getRange(2, 1, l.length, 2).setNumberFormat('@').setValues(l.map(function (x) { return [x[0], String(x[1])]; }));
 }
 function moisClos_() { return (params_().mois_clos || '').split(',').map(function (s) { return s.trim(); }).filter(String); }
 function journal_(qui, action, detail) { try { ajouter_('Journal', { date: new Date().toISOString(), qui: qui, action: action, detail: detail }); } catch (e) { } }
