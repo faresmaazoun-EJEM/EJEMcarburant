@@ -17,6 +17,8 @@ var ONGLETS = {
     'montant', 'carte', 'compteur', 'solde_lu', 'ia', 'corrige', 'statut', 'alertes', 'photo_ticket', 'photo_compteur',
     'motif', 'envoye_odoo'],
   Recharges: ['date', 'mois', 'vehicule_id', 'carte', 'montant', 'ordre', 'force'],
+  Documents: ['id', 'envoye_le', 'type', 'vehicule_id', 'chauffeur_email', 'par', 'date_fin', 'date_ia', 'date_prec', 'categories', 'cat_prec',
+    'photo', 'photo2', 'mime', 'statut', 'motif', 'decide_par', 'decide_le'],
   Sessions: ['jeton', 'email', 'expire'],
   Parametres: ['cle', 'valeur'],
   Journal: ['date', 'qui', 'action', 'detail']
@@ -30,6 +32,14 @@ var PARAMS_DEFAUT = {
   commerciale_total_email: ''
 };
 var TYPES = ['Carburant', 'Autre', 'Vidange'];
+/** Documents envoyés par le chauffeur : les 3 du véhicule (le chariot n'a que l'assurance) et son permis. */
+var DOCS = [
+  { k: 'visite', nom: 'Visite technique', champ: 'doc_visite', chariot: false },
+  { k: 'assurance', nom: 'Assurance', champ: 'doc_assurance', chariot: true },
+  { k: 'vignette', nom: 'Vignette', champ: 'doc_vignette', chariot: false },
+  { k: 'permis', nom: 'Permis de conduire', champ: 'permis_exp', permis: true }
+];
+var CATEGORIES_PERMIS = ['B', 'C', 'C+E', 'D', 'Autre'];
 
 /* ---------- Installation (à lancer une fois depuis l'éditeur) ---------- */
 
@@ -71,7 +81,8 @@ function doPost(e) {
   var r;
   try {
     var q = JSON.parse(e.postData.contents);
-    var actions = { connexion: connexion_, accueil: accueil_, lire: lire_, enregistrer: enregistrer_, historique: historique_ };
+    var actions = { connexion: connexion_, accueil: accueil_, lire: lire_, enregistrer: enregistrer_, historique: historique_,
+      documents: documents_, lireDocument: lireDocument_, envoyerDocument: envoyerDocument_ };
     if (!actions[q.action]) throw new Error('Action inconnue');
     r = actions[q.action](q);
     r.ok = true;
@@ -95,6 +106,8 @@ function connexion_(q) {
     var echecs = (+c.echecs || 0) + 1;
     majLigne_('Chauffeurs', 'email', email, echecs >= 5
       ? { echecs: 0, bloque_jusqua: new Date(maintenant.getTime() + 15 * 60000).toISOString() } : { echecs: echecs });
+    mailAction_(c, null, echecs >= 5 ? 'Compte bloqué 15 minutes' : 'Code PIN faux', [['Essai', echecs + ' sur 5'],
+      ['Résultat', echecs >= 5 ? 'Compte bloqué jusqu\'à ' + Utilities.formatDate(new Date(maintenant.getTime() + 15 * 60000), TZ, 'HH:mm') : (5 - echecs) + ' essai(s) restant(s)']], [], false);
     throw new Error(echecs >= 5 ? 'Trop d\'essais : compte bloqué 15 minutes' : 'E-mail ou code incorrect (' + (5 - echecs) + ' essais restants)');
   }
   // PIN juste : on le garde pour l'admin (rattrape les PIN donnés avant que l'admin les affiche).
@@ -124,9 +137,7 @@ function accueil_(q) {
   var pleins = pleinsVehicule_(v.id);
   var st = statsMois_(pleins, mois), stPrec = statsMois_(pleins, moisPrecedent_(mois));
   var obj = +v.objectif, budget = +v.solde_desire;
-  var docs = [['Visite technique', v.doc_visite], ['Assurance', v.doc_assurance], ['Vignette', v.doc_vignette]]
-    .filter(function (d) { return d[1]; })
-    .map(function (d) { return { nom: d[0], jours: jours(fmt_(d[1]), auj) * -1 }; });
+  var docs = docsChauffeur_(s.c, v);
   var hist = [];
   for (var i = 5, m = mois; i >= 0; i--) { hist.unshift({ mois: m, conso: statsMois_(pleins, m).conso }); m = moisPrecedent_(m); }
   return {
@@ -137,7 +148,8 @@ function accueil_(q) {
       objectif: obj, budget: budget, photo: photo_(v.photo_id)
     },
     vidange: etatVidange(v),
-    docs: docs,
+    docs: docs.filter(function (d) { return d.date; }).map(function (d) { return { nom: d.nom, jours: d.jours, etat: d.etat }; }),
+    reste: docs.filter(function (d) { return d.etat === 'manquant' || d.etat === 'echu'; }).map(function (d) { return d.nom; }),
     mois: {
       mois: mois, depense: st.montant, litres: st.litres, km: st.km, conso: st.conso, pleins: st.pleins,
       score: v.type === 'chariot' ? null : score(st.conso, obj, st.anomalies, st.montant, budget, st.retards),
@@ -157,16 +169,20 @@ var CONSIGNE_IA = 'Tu lis deux photos : 1) un ticket de station TotalEnergies (T
 function lire_(q) {
   session_(q);
   if (!q.ticket) throw new Error('Photo du ticket manquante');
-  var props = PropertiesService.getScriptProperties();
-  var r = props.getProperty('GEMINI_KEY') ? lireGemini_(q, props.getProperty('GEMINI_KEY'))
-    : props.getProperty('MISTRAL_KEY') ? lireMistral_(q, props.getProperty('MISTRAL_KEY')) : null;
+  var r = ia_(CONSIGNE_IA, [q.ticket, q.compteur]);
   if (!r) throw new Error('Lecture automatique indisponible : saisis les chiffres à la main');
   return { lu: r };
 }
 
-function lireGemini_(q, cle) {
-  var parts = [{ text: CONSIGNE_IA }, { inline_data: { mime_type: 'image/jpeg', data: q.ticket } }];
-  if (q.compteur) parts.push({ inline_data: { mime_type: 'image/jpeg', data: q.compteur } });
+/** Lit les photos avec Gemini, ou Mistral en secours ; null si aucune clé ou en cas d'erreur. */
+function ia_(consigne, images) {
+  var props = PropertiesService.getScriptProperties(), photos = images.filter(String);
+  return props.getProperty('GEMINI_KEY') ? lireGemini_(consigne, photos, props.getProperty('GEMINI_KEY'))
+    : props.getProperty('MISTRAL_KEY') ? lireMistral_(consigne, photos, props.getProperty('MISTRAL_KEY')) : null;
+}
+
+function lireGemini_(consigne, photos, cle) {
+  var parts = [{ text: consigne }].concat(photos.map(function (b) { return { inline_data: { mime_type: 'image/jpeg', data: b } }; }));
   var rep = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + params_().ia_modele + ':generateContent', {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-goog-api-key': cle },
     payload: JSON.stringify({ contents: [{ parts: parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } })
@@ -175,9 +191,8 @@ function lireGemini_(q, cle) {
   return JSON.parse(JSON.parse(rep.getContentText()).candidates[0].content.parts[0].text);
 }
 
-function lireMistral_(q, cle) {
-  var contenu = [{ type: 'text', text: CONSIGNE_IA }, { type: 'image_url', image_url: 'data:image/jpeg;base64,' + q.ticket }];
-  if (q.compteur) contenu.push({ type: 'image_url', image_url: 'data:image/jpeg;base64,' + q.compteur });
+function lireMistral_(consigne, photos, cle) {
+  var contenu = [{ type: 'text', text: consigne }].concat(photos.map(function (b) { return { type: 'image_url', image_url: 'data:image/jpeg;base64,' + b }; }));
   var rep = UrlFetchApp.fetch('https://api.mistral.ai/v1/chat/completions', {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + cle },
     payload: JSON.stringify({ model: 'mistral-small-latest', response_format: { type: 'json_object' }, temperature: 0, messages: [{ role: 'user', content: contenu }] })
@@ -230,8 +245,77 @@ function enregistrer_(q) {
   if (p.type === 'Vidange') { maj.vid_compteur = p.compteur; maj.vid_date = p.date; }
   if (Object.keys(maj).length) majLigne_('Vehicules', 'id', String(v.id), maj);
 
-  mailOperation_(s.c, v, p, statut, alertes, corrige, [fTicket.getBlob()]);
+  mailOperation_(s.c, v, p, statut, alertes, ia, [fTicket.getBlob(), fCompteur.getBlob()]);
   return { statut: statut, alertes: alertes };
+}
+
+/* ---------- Documents du véhicule et permis ---------- */
+
+function docsLignes_() { try { return lire_onglet_('Documents'); } catch (e) { return []; } }
+function docsApplicables_(v) { return DOCS.filter(function (d) { return d.permis || v.type !== 'chariot' || d.chariot; }); }
+/** Le dernier envoi d'un document (du véhicule, ou du chauffeur pour le permis). */
+function dernierEnvoi_(lignes, d, c, v) {
+  var l = lignes.filter(function (r) { return r.type === d.k && (d.permis ? r.chauffeur_email === c.email : String(r.vehicule_id) === String(v.id)); });
+  return l.length ? l[l.length - 1] : null;
+}
+
+/** État des documents du chauffeur connecté (date en vigueur, attente de validation, dernier refus). */
+function docsChauffeur_(c, v) {
+  var auj = aujourdhui_(), lignes = docsLignes_();
+  return docsApplicables_(v).map(function (d) {
+    var date = fmt_(d.permis ? c.permis_exp : v[d.champ]), der = dernierEnvoi_(lignes, d, c, v), e = etatDocument(date, der && der.statut === 'À valider', auj);
+    return { k: d.k, nom: d.nom, date: date, jours: e.jours, etat: e.etat, modifiable: e.modifiable, categories: d.permis ? String(c.permis_cat || '') : '',
+      refus: der && der.statut === 'Refusé' ? der.motif : '' };
+  });
+}
+
+function documents_(q) { var s = session_(q); return { docs: docsChauffeur_(s.c, s.v) }; }
+
+var CONSIGNE_DOC = 'Tu lis la photo d\'un document tunisien : %s. Réponds uniquement en JSON avec les clés date (date de fin de validité, ' +
+  'ou d\'expiration, ou de la prochaine visite, au format AAAA-MM-JJ) et categories (liste des catégories du permis, seulement pour un permis). ' +
+  'Mets null pour ce que tu ne lis pas avec certitude. N\'invente rien.';
+
+function lireDocument_(q) {
+  var s = session_(q), d = docsApplicables_(s.v).filter(function (x) { return x.k === q.k; })[0];
+  if (!d || !q.photo) throw new Error('Photo manquante');
+  var r = ia_(CONSIGNE_DOC.replace('%s', d.nom), [q.photo, q.photo2]);
+  if (!r) throw new Error('Lecture automatique indisponible : saisis la date à la main');
+  return { lu: { date: /^\d{4}-\d{2}-\d{2}$/.test(r.date || '') ? r.date : null, categories: Array.isArray(r.categories) ? r.categories : null } };
+}
+
+/**
+ * Envoi (ou modification d'un envoi pas encore validé) d'un document par le chauffeur.
+ * La nouvelle date sert tout de suite aux rappels ; l'admin la valide ou la refuse (la date précédente revient alors).
+ */
+function envoyerDocument_(q) {
+  var s = session_(q), c = s.c, v = s.v, auj = aujourdhui_();
+  var d = docsApplicables_(v).filter(function (x) { return x.k === q.k; })[0];
+  if (!d) throw new Error('Document inconnu');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(q.date || '')) throw new Error('Date invalide');
+  if (!q.photo) throw new Error('La photo est obligatoire');
+  var cats = (q.categories || []).filter(function (x) { return CATEGORIES_PERMIS.indexOf(x) >= 0; }).join(', ');
+  if (d.permis && !cats) throw new Error('Coche au moins une catégorie');
+  var etat = docsChauffeur_(c, v).filter(function (x) { return x.k === d.k; })[0];
+  if (!etat.modifiable) throw new Error('Document validé : il n\'est plus modifiable. Il pourra être renouvelé 30 jours avant la fin.');
+
+  var dossier = sousDossier_('documents'), base = d.k + '_' + (d.permis ? c.prenom : v.immat.replace(/\s/g, '')) + '_' + auj;
+  var f1 = dossier.createFile(Utilities.newBlob(Utilities.base64Decode(q.photo), 'image/jpeg', base + '.jpg'));
+  var f2 = q.photo2 ? dossier.createFile(Utilities.newBlob(Utilities.base64Decode(q.photo2), 'image/jpeg', base + '_verso.jpg')) : null;
+  var ia = q.ia || {}, der = dernierEnvoi_(docsLignes_(), d, c, v), modif = der && der.statut === 'À valider';
+  var cible = d.permis ? ['Chauffeurs', 'email', c.email] : ['Vehicules', 'id', String(v.id)];
+  var ancien = { date: etat.date, categories: etat.categories };
+  if (modif) majLigne_('Documents', 'id', der.id, { envoye_le: new Date().toISOString(), date_fin: q.date, date_ia: ia.date || '', categories: cats, photo: f1.getId(), photo2: f2 ? f2.getId() : '' });
+  else ajouter_('Documents', { id: Utilities.getUuid().slice(0, 8), envoye_le: new Date().toISOString(), type: d.k, vehicule_id: v.id, chauffeur_email: c.email, par: c.email,
+    date_fin: q.date, date_ia: ia.date || '', date_prec: etat.date, categories: cats, cat_prec: etat.categories, photo: f1.getId(), photo2: f2 ? f2.getId() : '', mime: 'image/jpeg', statut: 'À valider' });
+  var maj = {}; maj[d.champ] = q.date; if (d.permis) maj.permis_cat = cats;
+  majLigne_(cible[0], cible[1], cible[2], maj);
+
+  var lignes = [['Document', d.nom], [d.permis ? 'Date d\'expiration' : 'Valable jusqu\'au', q.date], ['Date précédente', ancien.date || 'aucune']];
+  if (ia.date && ia.date !== q.date) lignes.push(['Date lue par l\'IA', ia.date + ' (corrigée par le chauffeur)']);
+  if (d.permis) lignes.push(['Catégorie(s)', cats + (ancien.categories && ancien.categories !== cats ? ' (avant : ' + ancien.categories + ')' : '')]);
+  lignes.push(['Statut', 'À valider dans l\'admin (onglet Pleins à vérifier)']);
+  mailAction_(c, v, (modif ? 'Modification · ' : 'Envoi · ') + d.nom, lignes, [f1.getBlob()].concat(f2 ? [f2.getBlob()] : []), true);
+  return { docs: docsChauffeur_(c, trouver_('Vehicules', 'id', String(v.id))) };
 }
 
 /* ---------- Historique du chauffeur ---------- */
@@ -273,43 +357,84 @@ function statsMois_(pleins, mois) {
 
 /* ---------- E-mails ---------- */
 
-function mailOperation_(c, v, p, statut, alertes, corrige, pieces) {
-  var lignes = [['Véhicule', v.nom + ' · ' + v.immat], ['Chauffeur', c.prenom + ' ' + c.nom], ['Date du ticket', p.date], ['Type', p.type],
-    ['Montant TTC', p.montant.toFixed(3) + ' DT'], ['Compteur', p.compteur + (v.unite === 'h' ? ' h' : ' km')]];
-  if (p.type === 'Carburant') lignes.push(['Litres', p.litres], ['Prix au litre', p.prix], ['Carte', '…' + p.carte]);
-  if (p.solde_lu !== '') lignes.push(['Solde carte', (+p.solde_lu).toFixed(3) + ' DT']);
-  lignes.push(['Statut', statut + (corrige ? ' (chiffres corrigés à la main)' : '')]);
-  var html = '<p>' + (p.type === 'Vidange' ? 'Vidange enregistrée' : 'Nouvelle opération') + ' dans EJEM Carburant.</p><table cellpadding="4" style="border-collapse:collapse">' +
-    lignes.map(function (l) { return '<tr><td style="color:#5d6470">' + l[0] + '</td><td><b>' + esc_(l[1]) + '</b></td></tr>'; }).join('') + '</table>' +
-    (alertes.length ? '<p style="color:#c63c3c"><b>À vérifier :</b><br>' + alertes.map(esc_).join('<br>') + '</p>' : '');
-  MailApp.sendEmail({
-    to: params_().email_notif, cc: c.email, name: 'EJEM Carburant', attachments: pieces, htmlBody: html,
-    subject: '[Carburant] ' + v.nom + ' ' + v.immat + ' · ' + p.type + ' ' + p.montant.toFixed(3) + ' DT · ' + c.prenom + (alertes.length ? ' · À vérifier' : '')
+/**
+ * Un e-mail par action du chauffeur, à l'adresse des notifications (chauffeur en copie si copie = true) :
+ * objet « [Carburant] véhicule · action · chauffeur », date et heure d'envoi, détails, photos ou PDF joints.
+ */
+function mailAction_(c, v, action, lignes, pieces, copie, rouge) {
+  var tete = [['Action', action], ['Envoyé le', Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy à HH:mm')], ['Chauffeur', c.prenom + ' ' + c.nom + ' (' + c.email + ')']];
+  if (v) tete.push(['Véhicule', v.nom + ' · ' + v.immat]);
+  var html = '<table cellpadding="4" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px">' +
+    tete.concat(lignes).map(function (l) { return '<tr><td style="color:#5d6470">' + esc_(l[0]) + '</td><td><b>' + esc_(l[1]) + '</b></td></tr>'; }).join('') + '</table>' + (rouge || '');
+  MailApp.sendEmail({ to: params_().email_notif, cc: copie ? c.email : '', name: 'EJEM Carburant', attachments: pieces, htmlBody: html,
+    subject: '[Carburant] ' + (v ? v.nom + ' ' + v.immat : 'Connexion') + ' · ' + action + ' · ' + c.prenom });
+}
+
+function mailOperation_(c, v, p, statut, alertes, ia, pieces) {
+  var u = v.unite === 'h' ? ' h' : ' km', champs = [['date', 'Date du ticket', p.date], ['station', p.type === 'Carburant' ? 'Station' : 'Fournisseur', p.station],
+    ['montant', 'Montant TTC', p.montant.toFixed(3) + ' DT'], ['compteur', 'Compteur', p.compteur + u]];
+  if (p.type === 'Carburant') champs.push(['litres', 'Litres', p.litres], ['prix', 'Prix au litre', p.prix], ['carte', 'Carte', '…' + p.carte]);
+  if (p.solde_lu !== '') champs.push(['solde', 'Solde carte', (+p.solde_lu).toFixed(3) + ' DT']);
+  // Chiffres lus par l'IA à côté de ceux envoyés quand le chauffeur les a corrigés.
+  var lignes = champs.map(function (x) {
+    var lu = ia && ia[x[0]] != null && ia[x[0]] !== '' ? ia[x[0]] : null, diff = lu != null && String(lu) !== String(p[x[0] === 'solde' ? 'solde_lu' : x[0]]) && +lu !== +p[x[0] === 'solde' ? 'solde_lu' : x[0]];
+    return [x[1], x[2] + (diff ? '   (lu par l\'IA : ' + lu + ')' : '')];
   });
+  if (p.type === 'Vidange') lignes.push(['Prochaine vidange', (p.compteur + (+v.vid_intervalle || 0)) + u]);
+  lignes.push(['Lecture IA', ia && Object.keys(ia).length ? 'oui' : 'non, saisie à la main'], ['Statut', statut]);
+  mailAction_(c, v, (p.type === 'Carburant' ? 'Plein ' : p.type === 'Vidange' ? 'Vidange ' : 'Autre achat ') + p.montant.toFixed(3) + ' DT' + (alertes.length ? ' · À vérifier' : ''),
+    lignes, pieces, true, alertes.length ? '<p style="color:#c63c3c;font-family:Arial,sans-serif"><b>À vérifier :</b><br>' + alertes.map(esc_).join('<br>') + '</p>' : '');
 }
 
 /** Déclencheur quotidien (7 h) : vidanges et documents qui arrivent à échéance, un seul e-mail par seuil. */
 function alertesQuotidiennes() {
-  var auj = aujourdhui_(), props = PropertiesService.getScriptProperties(), msgs = [];
+  var auj = aujourdhui_(), props = PropertiesService.getScriptProperties(), msgs = [], perso = {};
+  var actifs = lire_onglet_('Chauffeurs').filter(function (c) { return c.statut === 'Actif'; });
+  // Échéance d'un document : une ligne pour l'admin et une pour le chauffeur concerné (décision de Fares).
+  function echeance(cle, texte, email) {
+    if (props.getProperty(cle)) return;
+    props.setProperty(cle, auj); msgs.push(texte);
+    if (email) (perso[email] = perso[email] || []).push(texte);
+  }
+  actifs.forEach(function (c) {
+    if (!c.permis_exp) return;
+    var j = jours(auj, fmt_(c.permis_exp)), seuil = j < 0 ? 'echu' : j <= 7 ? '7' : j <= 30 ? '30' : '';
+    if (seuil) echeance('doc:' + c.email + ':permis:' + fmt_(c.permis_exp) + ':' + seuil, 'Permis de ' + c.prenom + ' ' + c.nom + (j < 0 ? ' expiré depuis ' + (-j) + ' j' : ' expire dans ' + j + ' j') + ' (' + fmt_(c.permis_exp) + ')', c.email);
+  });
   lire_onglet_('Vehicules').filter(function (v) { return v.statut !== 'Retiré'; }).forEach(function (v) {
+    var conducteur = actifs.filter(function (c) { return c.email === v.chauffeur_email; })[0];
     var vd = etatVidange(v);
     if (vd.etat !== 'ok') {
       var cle = 'vid:' + v.id + ':' + v.vid_compteur + ':' + vd.etat;
       if (!props.getProperty(cle)) { props.setProperty(cle, auj); msgs.push(v.nom + ' ' + v.immat + ' : vidange ' + (vd.reste < 0 ? 'dépassée de ' + (-vd.reste) : 'dans ' + vd.reste) + (v.unite === 'h' ? ' h' : ' km')); }
     }
-    [['Visite technique', v.doc_visite], ['Assurance', v.doc_assurance], ['Vignette', v.doc_vignette]].forEach(function (d) {
-      if (!d[1]) return;
-      var j = jours(auj, fmt_(d[1])), seuil = j < 0 ? 'echu' : j <= 7 ? '7' : j <= 30 ? '30' : '';
-      var cle = 'doc:' + v.id + ':' + d[0] + ':' + fmt_(d[1]) + ':' + seuil;
-      if (seuil && !props.getProperty(cle)) { props.setProperty(cle, auj); msgs.push(v.nom + ' ' + v.immat + ' : ' + d[0] + (j < 0 ? ' échue depuis ' + (-j) + ' j' : ' expire dans ' + j + ' j') + ' (' + fmt_(d[1]) + ')'); }
+    docsApplicables_(v).filter(function (d) { return !d.permis; }).forEach(function (d) {
+      if (!v[d.champ]) return;
+      var j = jours(auj, fmt_(v[d.champ])), seuil = j < 0 ? 'echu' : j <= 7 ? '7' : j <= 30 ? '30' : '';
+      if (seuil) echeance('doc:' + v.id + ':' + d.nom + ':' + fmt_(v[d.champ]) + ':' + seuil,
+        v.nom + ' ' + v.immat + ' : ' + d.nom + (j < 0 ? ' échue depuis ' + (-j) + ' j' : ' expire dans ' + j + ' j') + ' (' + fmt_(v[d.champ]) + ')', conducteur && conducteur.email);
     });
   });
   if (msgs.length) MailApp.sendEmail({ to: params_().email_notif, name: 'EJEM Carburant', subject: '[Carburant] Échéances : ' + msgs.length + ' alerte(s)', htmlBody: '<p>' + msgs.map(esc_).join('<br>') + '</p>' });
+  Object.keys(perso).forEach(function (email) {
+    MailApp.sendEmail({ to: email, name: 'EJEM Carburant', subject: '[Carburant] Rappel : document à renouveler',
+      htmlBody: '<p>Bonjour,</p><p>' + perso[email].map(esc_).join('<br>') + '</p><p>Envoie le nouveau document dans l\'onglet Documents de l\'application EJEM Carburant.</p>' });
+  });
 }
 
 /* ---------- Accès au registre ---------- */
 
-function feuille_(nom) { return SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID')).getSheetByName(nom); }
+function feuille_(nom) {
+  var ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID')), f = ss.getSheetByName(nom);
+  // Onglet ajouté par une nouvelle version (ex. Documents) : créé au premier usage, sans relancer installer().
+  if (!f && ONGLETS[nom]) {
+    f = ss.insertSheet(nom);
+    f.getRange(1, 1, f.getMaxRows(), ONGLETS[nom].length).setNumberFormat('@');
+    f.getRange(1, 1, 1, ONGLETS[nom].length).setValues([ONGLETS[nom]]).setFontWeight('bold');
+    f.setFrozenRows(1);
+  }
+  return f;
+}
 
 /** Lignes d'un onglet sous forme d'objets { colonne: valeur }. */
 function lire_onglet_(nom) {
@@ -326,7 +451,11 @@ function ajouter_(nom, o) {
 function majLigne_(nom, col, val, champs) {
   var f = feuille_(nom), d = f.getDataRange().getValues(), t = d[0], ic = t.indexOf(col);
   for (var i = 1; i < d.length; i++) if (String(d[i][ic]) === String(val)) {
-    Object.keys(champs).forEach(function (k) { f.getRange(i + 1, t.indexOf(k) + 1).setNumberFormat('@').setValue(champs[k] === undefined ? '' : String(champs[k])); });
+    Object.keys(champs).forEach(function (k) {
+      // Colonne ajoutée par une nouvelle version : on crée son en-tête au lieu d'échouer.
+      if (t.indexOf(k) < 0) { t.push(k); f.getRange(1, t.length).setNumberFormat('@').setValue(k); }
+      f.getRange(i + 1, t.indexOf(k) + 1).setNumberFormat('@').setValue(champs[k] === undefined ? '' : String(champs[k]));
+    });
     return;
   }
   throw new Error('Introuvable : ' + nom + ' ' + val);

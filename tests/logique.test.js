@@ -55,8 +55,14 @@ test('vidange : ok, à prévoir, dépassée', () => {
   assert.equal(L.etatVidange({ vid_compteur: 106919, vid_intervalle: 10000, compteur: 116119, unite: 'km' }).etat, 'warn');
   assert.equal(L.etatVidange({ vid_compteur: 214458, vid_intervalle: 10000, compteur: 224758, unite: 'km' }).etat, 'bad');
   assert.equal(L.etatVidange({ vid_compteur: 800, vid_intervalle: 250, compteur: 977, unite: 'h' }).etat, 'ok');
-  // prochaine vidange forcée par l'admin
-  assert.equal(L.etatVidange({ vid_compteur: 116119, vid_intervalle: 10000, vid_prochaine: 118000, compteur: 116119, unite: 'km' }).reste, 1881);
+});
+
+test('document : manquant, à jour, à renouveler, à valider ; validé = non modifiable sauf à 30 jours', () => {
+  assert.deepEqual(L.etatDocument('', false, '2026-12-06'), { etat: 'manquant', jours: null, modifiable: true });
+  assert.deepEqual(L.etatDocument('2027-03-15', false, '2026-12-06'), { etat: 'ok', jours: 99, modifiable: false });
+  assert.equal(L.etatDocument('2026-12-31', false, '2026-12-06').etat, 'bientot');
+  assert.equal(L.etatDocument('2026-12-01', false, '2026-12-06').etat, 'echu');
+  assert.deepEqual(L.etatDocument('2027-03-15', true, '2026-12-06'), { etat: 'avalider', jours: 99, modifiable: true });
 });
 
 test('score sur 100 avec la pondération 50/25/15/10', () => {

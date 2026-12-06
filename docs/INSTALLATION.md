@@ -57,7 +57,9 @@ Pourquoi : les écrans Véhicules, Chauffeurs, Pleins à vérifier, Tableau de b
 
 L'admin vérifie elle-même le compte : même par l'URL publique des chauffeurs, un compte hors ejem.tn ne voit rien.
 
-**Odoo (plus tard, test sur le staging d'abord)** : dans Odoo, crée une clé API (profil › Sécurité du compte › Nouvelle clé API) d'un compte limité au Parc automobile et à la lecture des factures. Mets-la dans la propriété du script `ODOO_KEY`, puis dans l'onglet Paramètres : adresse Odoo, base de données et id du type de service Carburant. Sans ça, le bouton de clôture fait tout le reste et indique « Odoo non configuré ».
+**Odoo** : l'application ne communique pas avec Odoo (décision du 6 décembre 2026). Le champ « Id Odoo » de la fiche véhicule reste une simple référence.
+
+**Documents** : le chauffeur envoie depuis l'onglet Documents la visite technique, l'assurance et la vignette de son véhicule (assurance seule pour le chariot) et son permis. Ils arrivent dans l'onglet « À vérifier » de l'admin. L'onglet Documents du registre est créé tout seul au premier envoi.
 
 ## 7/8 · Activer la page chauffeur (1 min)
 1. Sur GitHub, dépôt **EJEMcarburant** › **Settings** › **Pages**.
@@ -72,4 +74,4 @@ L'admin vérifie elle-même le compte : même par l'URL publique des chauffeurs,
 ## Ce qui tourne tout seul
 - Chaque opération envoie un e-mail à vehicule@ejem.tn avec copie au chauffeur et la photo du ticket ou de la facture.
 - Chaque matin à 7 h : un e-mail si une vidange approche ou est dépassée, ou si une visite, une assurance ou une vignette arrive à J-30, J-7 ou est échue (un seul e-mail par seuil).
-- Un mois se verrouille le 2 du mois suivant, ou dès que tu cliques « Clôturer, envoyer à Odoo et recharger » : plus aucun ticket de ce mois ne peut être envoyé.
+- Un mois se verrouille le 2 du mois suivant, ou dès que tu cliques « Clôturer et recharger » : plus aucun ticket de ce mois ne peut être envoyé.

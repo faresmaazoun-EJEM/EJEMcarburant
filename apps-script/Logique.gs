@@ -22,8 +22,7 @@ function ageVehicule(anneeModele, aujourdhui) { return +aujourdhui.slice(0, 4) -
 
 /** État de la vidange : reste avant la prochaine, et couleur (ok / warn / bad). */
 function etatVidange(v) {
-  // Prochaine vidange forcée par l'admin, sinon dernière vidange + intervalle.
-  var prochaine = +v.vid_prochaine || (+v.vid_compteur) + (+v.vid_intervalle);
+  var prochaine = (+v.vid_compteur) + (+v.vid_intervalle);
   var reste = prochaine - (+v.compteur);
   var seuil = v.unite === 'h' ? 25 : 1000;
   return { prochaine: prochaine, reste: reste, etat: reste < 0 ? 'bad' : reste <= seuil ? 'warn' : 'ok' };
@@ -71,7 +70,18 @@ function score(conso, objectif, anomalies, depense, budget, retards) {
   return Math.round(sConso + sReg + sBud + sConf);
 }
 
+/**
+ * État d'un document (visite, assurance, vignette, permis) vu par le chauffeur.
+ * date : fin de validité connue ('' si aucune) ; enAttente : un envoi attend la validation de l'admin.
+ * Un document validé n'est plus modifiable par le chauffeur, sauf pour le renouveler (échu ou à 30 jours ou moins).
+ */
+function etatDocument(date, enAttente, aujourdhui) {
+  var j = date ? jours(aujourdhui, date) : null;
+  var etat = enAttente ? 'avalider' : !date ? 'manquant' : j < 0 ? 'echu' : j <= 30 ? 'bientot' : 'ok';
+  return { etat: etat, jours: j, modifiable: etat !== 'ok' };
+}
+
 /** Recharge proposée = solde désiré − dernier solde lu, arrondie au dinar supérieur. */
 function rechargeProposee(soldeDesire, solde) { return Math.max(0, Math.ceil(soldeDesire - solde)); }
 
-if (typeof module !== 'undefined') module.exports = { moisDe: moisDe, moisVerrouille: moisVerrouille, jours: jours, ageVehicule: ageVehicule, etatVidange: etatVidange, controles: controles, score: score, rechargeProposee: rechargeProposee };
+if (typeof module !== 'undefined') module.exports = { moisDe: moisDe, moisVerrouille: moisVerrouille, jours: jours, ageVehicule: ageVehicule, etatVidange: etatVidange, controles: controles, score: score, etatDocument: etatDocument, rechargeProposee: rechargeProposee };

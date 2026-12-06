@@ -1,14 +1,14 @@
 /**
- * EJEM Carburant – administration (écrans Véhicules, Chauffeurs, Pleins à vérifier, Tableau de bord, Recharges).
+ * EJEM Carburant – administration (écrans Véhicules, Chauffeurs, Pleins et documents à vérifier, Tableau de bord, Recharges).
  * Ouverte par le 2e déploiement « Application Web » réservé aux comptes ejem.tn (voir docs/INSTALLATION.md).
  * Chaque fonction vérifie elle-même que l'utilisateur a un compte @ejem.tn : le déploiement public des chauffeurs n'y a pas accès.
  */
 
 var DOMAINE_ADMIN = '@ejem.tn';
 var CHAMPS_VEHICULE = ['nom', 'immat', 'type', 'unite', 'chauffeur_email', 'carburant', 'annee_modele', 'date_immat', 'vin', 'reservoir', 'objectif',
-  'compteur', 'vid_prochaine', 'carte', 'ancien_carte', 'solde_desire', 'vid_intervalle', 'vid_compteur', 'vid_date', 'huile', 'doc_visite', 'doc_assurance', 'assureur', 'doc_vignette', 'odoo_id'];
+  'compteur', 'carte', 'ancien_carte', 'solde_desire', 'vid_intervalle', 'vid_compteur', 'vid_date', 'huile', 'doc_visite', 'doc_assurance', 'assureur', 'doc_vignette', 'odoo_id'];
 var CHAMPS_CHAUFFEUR = ['email', 'prenom', 'nom', 'tel', 'vehicule_id', 'permis_cat', 'permis_exp', 'remarque'];
-var PARAMS_MODIFIABLES = ['email_notif', 'ia_modele', 'commerciale_total', 'commerciale_total_email', 'odoo_url', 'odoo_db', 'odoo_type_carburant'];
+var PARAMS_MODIFIABLES = ['email_notif', 'ia_modele', 'commerciale_total', 'commerciale_total_email'];
 
 /** Adresse de la personne connectée si elle a un compte ejem.tn, sinon erreur. */
 function admin_() {
@@ -51,7 +51,8 @@ function adminDonnees() {
   var props = PropertiesService.getScriptProperties();
   return { aujourdhui: auj, moisClos: moisClos_(), vehicules: vehicules, chauffeurs: chauffeurs, pleins: pleins,
     recharges: lire_onglet_('Recharges').map(function (r) { r.date = fmt_(r.date); r.mois = fmt_(r.mois).slice(0, 7); r.montant = +r.montant; return r; }),
-    params: params, cles: { gemini: !!props.getProperty('GEMINI_KEY'), mistral: !!props.getProperty('MISTRAL_KEY'), odoo: !!props.getProperty('ODOO_KEY') },
+    documents: docsLignes_().map(function (r) { ['date_fin', 'date_ia', 'date_prec'].forEach(function (k) { r[k] = fmt_(r[k]); }); return r; }),
+    params: params, cles: { gemini: !!props.getProperty('GEMINI_KEY'), mistral: !!props.getProperty('MISTRAL_KEY') },
     registre: SpreadsheetApp.openById(props.getProperty('SHEET_ID')).getUrl(), moi: admin_() };
 }
 
@@ -100,10 +101,8 @@ function adminPhotoVehicule(id, base64) {
 /** Vidange faite : nouveau compteur de référence, et le compteur du véhicule s'il est plus haut. */
 function adminVidange(id, compteur, date) {
   var qui = admin_(), v = trouver_('Vehicules', 'id', String(id));
-  if (!(+compteur > 0)) throw new Error('Compteur de la vidange obligatoire');
-  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Date invalide');
-  // La date est facultative (vidanges faites avant l'appli) ; une vidange efface la prochaine vidange forcée.
-  var maj = { vid_compteur: String(+compteur), vid_date: date || '', vid_prochaine: '' };
+  if (!(+compteur > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Compteur et date obligatoires');
+  var maj = { vid_compteur: String(+compteur), vid_date: date };
   if (+compteur > +v.compteur) maj.compteur = String(+compteur);
   majLigne_('Vehicules', 'id', String(id), maj);
   journal_(qui, 'vidange', id + ' à ' + compteur);
@@ -117,6 +116,62 @@ function adminFactureVidange(id, base64, mime) {
     'vidange_' + id + '_' + aujourdhui_() + (mime === 'application/pdf' ? '.pdf' : '.jpg')));
   majLigne_('Vehicules', 'id', String(id), { vid_facture: f.getId() });
   journal_(qui, 'facture vidange', id);
+}
+
+/* ---------- Documents (visite, assurance, vignette, permis) ---------- */
+
+/** Valide ou refuse un document envoyé par un chauffeur. Un refus remet la date précédente et prévient le chauffeur. */
+function adminDocument(id, decision, motif) {
+  var qui = admin_(), r = trouver_('Documents', 'id', id);
+  if (!r || r.statut !== 'À valider') throw new Error('Document introuvable ou déjà traité');
+  if (['valider', 'refuser'].indexOf(decision) < 0) throw new Error('Décision inconnue');
+  if (decision === 'refuser' && !String(motif || '').trim()) throw new Error('Motif obligatoire');
+  var d = DOCS.filter(function (x) { return x.k === r.type; })[0];
+  majLigne_('Documents', 'id', id, { statut: decision === 'valider' ? 'Validé' : 'Refusé', motif: String(motif || '').slice(0, 300), decide_par: qui, decide_le: new Date().toISOString() });
+  if (decision === 'refuser') {
+    var maj = {}; maj[d.champ] = fmt_(r.date_prec); if (d.permis) maj.permis_cat = r.cat_prec;
+    if (d.permis) majLigne_('Chauffeurs', 'email', r.chauffeur_email, maj); else majLigne_('Vehicules', 'id', String(r.vehicule_id), maj);
+    var c = trouver_('Chauffeurs', 'email', r.chauffeur_email) || { email: r.chauffeur_email, prenom: '' };
+    MailApp.sendEmail({ to: c.email, cc: params_().email_notif, name: 'EJEM Carburant', subject: '[Carburant] ' + d.nom + ' refusé',
+      htmlBody: '<p>Bonjour ' + esc_(c.prenom) + ',</p><p>Le document « ' + esc_(d.nom) + ' » envoyé le ' + esc_(fmt_(r.envoye_le)) + ' a été refusé.</p><p><b>Motif :</b> ' + esc_(motif) +
+        '</p><p>Envoie-le à nouveau dans l\'onglet Documents de l\'application.</p>' });
+  }
+  journal_(qui, 'document ' + decision, r.type + ' ' + (r.vehicule_id || '') + ' ' + r.chauffeur_email + ' ' + (motif || ''));
+}
+
+/**
+ * L'admin envoie lui-même un document (photo ou PDF) : validé d'office.
+ * cle = id du véhicule, ou e-mail du chauffeur pour le permis.
+ */
+function adminEnvoyerDocument(k, cle, date, base64, mime, categories) {
+  var qui = admin_(), d = DOCS.filter(function (x) { return x.k === k; })[0];
+  if (!d) throw new Error('Document inconnu');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) throw new Error('Date de fin obligatoire');
+  if (['image/jpeg', 'application/pdf'].indexOf(mime) < 0) throw new Error('Document en photo ou en PDF');
+  var c = d.permis ? trouver_('Chauffeurs', 'email', norm_(cle)) : null, v = d.permis ? null : trouver_('Vehicules', 'id', String(cle));
+  if (!c && !v) throw new Error(d.permis ? 'Chauffeur introuvable' : 'Véhicule introuvable');
+  var f = sousDossier_('documents').createFile(Utilities.newBlob(Utilities.base64Decode(base64), mime, d.k + '_' + cle + '_' + aujourdhui_() + (mime === 'application/pdf' ? '.pdf' : '.jpg')));
+  var cats = d.permis ? String(categories || c.permis_cat || '') : '';
+  // Un envoi du chauffeur encore en attente est remplacé par celui de l'admin.
+  docsLignes_().forEach(function (r) {
+    if (r.type === d.k && r.statut === 'À valider' && (d.permis ? r.chauffeur_email === c.email : String(r.vehicule_id) === String(v.id)))
+      majLigne_('Documents', 'id', r.id, { statut: 'Remplacé', decide_par: qui, decide_le: new Date().toISOString() });
+  });
+  ajouter_('Documents', { id: Utilities.getUuid().slice(0, 8), envoye_le: new Date().toISOString(), type: d.k, vehicule_id: v ? v.id : c.vehicule_id, chauffeur_email: c ? c.email : v.chauffeur_email,
+    par: qui, date_fin: date, date_prec: fmt_(d.permis ? c.permis_exp : v[d.champ]), categories: cats, cat_prec: c ? c.permis_cat : '', photo: f.getId(), mime: mime,
+    statut: 'Validé', decide_par: qui, decide_le: new Date().toISOString() });
+  var maj = {}; maj[d.champ] = date; if (d.permis) maj.permis_cat = cats;
+  if (d.permis) majLigne_('Chauffeurs', 'email', c.email, maj); else majLigne_('Vehicules', 'id', String(v.id), maj);
+  journal_(qui, 'document envoyé par l\'admin', d.k + ' ' + cle);
+}
+
+/** Photo(s) ou PDF d'un document, pour l'afficher dans l'admin. */
+function adminPhotoDocument(id) {
+  admin_();
+  var r = trouver_('Documents', 'id', id);
+  if (!r) throw new Error('Document introuvable');
+  var m = r.mime || 'image/jpeg', u = function (fid) { return fid ? 'data:' + m + ';base64,' + Utilities.base64Encode(DriveApp.getFileById(fid).getBlob().getBytes()) : null; };
+  return { mime: m, photo: u(r.photo), photo2: r.photo2 ? u(r.photo2) : null };
 }
 
 /* ---------- Chauffeurs ---------- */
@@ -189,49 +244,19 @@ function adminParametres(p) {
   journal_(qui, 'paramètres', '');
 }
 
-/* ---------- Odoo (API JSON-2 native d'Odoo 19, clé dans la propriété ODOO_KEY) ---------- */
+/* ---------- Récap du tableau de bord en PDF ---------- */
 
-function odoo_(modele, methode, corps) {
-  var p = params_(), cle = PropertiesService.getScriptProperties().getProperty('ODOO_KEY');
-  if (!p.odoo_url || !cle) throw new Error('Odoo non configuré (Paramètres : adresse Odoo, base, et propriété ODOO_KEY)');
-  var rep = UrlFetchApp.fetch(p.odoo_url.replace(/\/$/, '') + '/json/2/' + modele + '/' + methode, {
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify(corps),
-    headers: { Authorization: 'bearer ' + cle, 'X-Odoo-Database': p.odoo_db || '' }
-  });
-  if (rep.getResponseCode() !== 200) throw new Error('Odoo ' + rep.getResponseCode() + ' : ' + rep.getContentText().slice(0, 200));
-  return JSON.parse(rep.getContentText());
-}
-
-/** CA HT facturé (factures et avoirs clients comptabilisés) entre deux dates incluses ; null si Odoo n'est pas configuré. */
-function adminCA(debut, fin) {
-  admin_();
-  try {
-    var f = odoo_('account.move', 'search_read', {
-      domain: [['move_type', 'in', ['out_invoice', 'out_refund']], ['state', '=', 'posted'], ['invoice_date', '>=', debut], ['invoice_date', '<=', fin]],
-      fields: ['amount_untaxed_signed']
-    });
-    return Math.round(f.reduce(function (t, m) { return t + m.amount_untaxed_signed; }, 0) * 1000) / 1000;
-  } catch (e) { return null; }
-}
-
-/** Envoie à Odoo les pleins validés d'un mois pas encore envoyés : service Carburant + photo du ticket + relevé kilométrique. */
-function envoyerOdoo_(mois) {
-  var type = +params_().odoo_type_carburant, vehicules = {}, n = 0;
-  if (!type) throw new Error('Type de service Carburant Odoo non renseigné (Paramètres)');
-  lire_onglet_('Vehicules').forEach(function (v) { vehicules[v.id] = v; });
-  lire_onglet_('Pleins').forEach(function (r) {
-    var v = vehicules[r.vehicule_id];
-    if (fmt_(r.mois).slice(0, 7) !== mois || r.statut !== 'Validé' || r.type !== 'Carburant' || r.envoye_odoo || !v || !+v.odoo_id) return;
-    var ids = odoo_('fleet.vehicle.log.services', 'create', { vals_list: [{ vehicle_id: +v.odoo_id, service_type_id: type, date: fmt_(r.date), amount: +r.montant,
-      description: 'EJEM Carburant ' + r.id + ' · ' + r.litres + ' L · ' + r.station }] });
-    if (r.photo_ticket) odoo_('ir.attachment', 'create', { vals_list: [{ name: 'ticket_' + r.id + '.jpg', res_model: 'fleet.vehicle.log.services', res_id: ids[0],
-      datas: Utilities.base64Encode(DriveApp.getFileById(r.photo_ticket).getBlob().getBytes()) }] });
-    // Les heures du chariot restent dans l'appli : Odoo n'a pas de compteur horaire.
-    if (v.unite === 'km') odoo_('fleet.vehicle.odometer', 'create', { vals_list: [{ vehicle_id: +v.odoo_id, date: fmt_(r.date), value: +r.compteur }] });
-    majLigne_('Pleins', 'id', r.id, { envoye_odoo: new Date().toISOString() });
-    n++;
-  });
-  return n;
+/** Transforme le récap affiché (tableau de bord du parc ou d'un camion) en PDF, rangé dans Drive et renvoyé pour téléchargement. */
+function adminPdf(html, titre) {
+  var qui = admin_(), nom = String(titre || 'Recap').replace(/[^\w\- àâçéèêëîïôûùüÿ·]/g, '').slice(0, 80) + '.pdf';
+  var page = '<html><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;font-size:11px;color:#1f2328}h1{font-size:18px;color:#714B67}h2{font-size:14px;margin:14px 0 6px}' +
+    'table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #ddd;padding:4px 6px;text-align:left}.r{text-align:right}.mut{color:#5d6470}.kp div{display:inline-block;width:23%;margin:0 1% 8px 0;' +
+    'border:1px solid #ddd;padding:6px;vertical-align:top}.kp b{display:block;font-size:15px}.msg{padding:4px 8px;margin:3px 0}.bars,.trk,.noprint,select,button{display:none}</style></head><body>' +
+    '<h1>EJEM Carburant · ' + esc_(titre) + '</h1><p class="mut">Généré le ' + Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy à HH:mm') + ' par ' + esc_(qui) + '</p>' + html + '</body></html>';
+  var pdf = Utilities.newBlob(page, 'text/html', 'recap.html').getAs('application/pdf').setName(nom);
+  DriveApp.getFolderById(params_().dossier_photos).createFile(pdf);
+  journal_(qui, 'récap PDF', nom);
+  return { nom: nom, b64: Utilities.base64Encode(pdf.getBytes()) };
 }
 
 /* ---------- Recharges et clôture ---------- */
@@ -267,7 +292,7 @@ function adminRecharges() {
 }
 
 /**
- * Un seul bouton : clôture le mois, envoie ses pleins à Odoo, crée l'ordre de recharge PDF et enregistre les recharges.
+ * Un seul bouton : clôture le mois, crée l'ordre de recharge PDF et enregistre les recharges.
  * lignes : [{ vehicule_id, montant, force }]. Refusé tant qu'il reste des pleins à vérifier dans le mois.
  */
 function adminCloturer(mois, lignes) {
@@ -277,9 +302,6 @@ function adminCloturer(mois, lignes) {
   if (aVerifier) throw new Error(aVerifier + ' plein(s) à vérifier dans ce mois : traite-les d\'abord');
   var clos = moisClos_();
   if (clos.indexOf(mois) < 0) { clos.push(mois); p.mois_clos = clos.join(','); ecrireParams_(p); }
-
-  var odoo = { envoyes: 0, erreur: '' };
-  try { odoo.envoyes = envoyerOdoo_(mois); } catch (e) { odoo.erreur = String(e.message || e); }
 
   var vehicules = {}; lire_onglet_('Vehicules').forEach(function (v) { vehicules[v.id] = v; });
   var auj = aujourdhui_(), numero = 'OR-' + auj.slice(0, 7);
@@ -292,10 +314,9 @@ function adminCloturer(mois, lignes) {
   var pdf = ordreRecharge_(numero, auj, L.map(function (l) { return { v: vehicules[l.vehicule_id], montant: num_(l.montant) }; }), p);
   var fichier = DriveApp.getFolderById(p.dossier_photos).createFile(pdf);
   MailApp.sendEmail({ to: p.email_notif, name: 'EJEM Carburant', subject: '[Carburant] Ordre de recharge ' + numero, attachments: [pdf],
-    htmlBody: '<p>Mois ' + mois + ' clôturé. Ordre de recharge ' + numero + ' en pièce jointe, à transmettre à la commerciale Total.</p>' +
-      '<p>Odoo : ' + (odoo.erreur ? 'non envoyé (' + esc_(odoo.erreur) + ')' : odoo.envoyes + ' plein(s) envoyé(s)') + '.</p>' });
-  journal_(qui, 'clôture', mois + ' · ' + numero + ' · Odoo ' + (odoo.erreur || odoo.envoyes));
-  return { numero: numero, pdf: fichier.getUrl(), odoo: odoo, lignes: L.length };
+    htmlBody: '<p>Mois ' + mois + ' clôturé. Ordre de recharge ' + numero + ' en pièce jointe, à transmettre à la commerciale Total.</p>' });
+  journal_(qui, 'clôture', mois + ' · ' + numero);
+  return { numero: numero, pdf: fichier.getUrl(), lignes: L.length };
 }
 
 function ordreRecharge_(numero, date, lignes, p) {

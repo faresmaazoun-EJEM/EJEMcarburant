@@ -56,8 +56,12 @@ td input{width:100px;text-align:right}
 .trk{position:relative;height:12px;background:var(--bg);border-radius:99px}.trk i{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}.trk span{position:absolute;top:0;bottom:0;left:0;border-radius:99px}
 .load{position:fixed;inset:0;background:#0005;display:grid;place-items:center;color:#fff;font-weight:700;z-index:9}
 tr.blk td{background:#fbebeb99}
+.dr{display:grid;grid-template-columns:150px minmax(0,1fr);gap:4px 12px;padding:8px 0;border-bottom:1px solid var(--line)}
+.dr:last-child{border-bottom:0}
+.vu{position:fixed;inset:0;background:#000b;display:grid;place-items:center;z-index:8;padding:20px}
+.vu div{background:var(--card);border-radius:10px;padding:12px;max-width:min(900px,100%);max-height:100%;overflow:auto}.vu img{max-width:100%;display:block;margin-bottom:8px}
 @media(max-width:900px){.main{grid-template-columns:minmax(0,1fr)}.grp{grid-template-columns:minmax(0,1fr)}.big2{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:560px){.fl{grid-template-columns:minmax(0,1fr);gap:0}}
+@media(max-width:560px){.fl{grid-template-columns:minmax(0,1fr);gap:0}.dr{grid-template-columns:minmax(0,1fr)}}
 @media print{.nav,.cp button,.noprint{display:none!important}body{background:#fff}.card{break-inside:avoid}}
 </style>
 </head>
@@ -89,9 +93,9 @@ async function charger() {
   try { rendre(); } catch (e) { $('page').innerHTML = `<div class="wrap"><div class="msg bad">Erreur d'affichage : ${esc(e.message)}</div></div>`; throw e; }
 }
 
-const ONGLETS = [['v', 'Véhicules'], ['c', 'Chauffeurs'], ['a', 'Pleins à vérifier'], ['h', 'Historique'], ['t', 'Tableau de bord'], ['r', 'Recharges du mois'], ['p', 'Paramètres']];
+const ONGLETS = [['v', 'Véhicules'], ['c', 'Chauffeurs'], ['a', 'À vérifier'], ['h', 'Historique'], ['t', 'Tableau de bord'], ['r', 'Recharges du mois'], ['p', 'Paramètres']];
 function rendre() {
-  const n = D.pleins.filter((p) => p.statut === 'À vérifier').length;
+  const n = D.pleins.filter((p) => p.statut === 'À vérifier').length + (D.documents || []).filter((r) => r.statut === 'À valider').length;
   $('tabs').innerHTML = ONGLETS.map(([k, t]) => `<button data-o="${k}" class="${k === onglet ? 'on' : ''}">${t}${k === 'a' && n ? `<span class="cnt">${n}</span>` : ''}</button>`).join('');
   document.querySelectorAll('[data-o]').forEach((b) => b.onclick = () => { onglet = b.dataset.o; rendre(); });
   ({ v: vehicules, c: chauffeurs, a: aVerifier, h: historique, t: tableau, r: recharges, p: parametres })[onglet]();
@@ -112,6 +116,40 @@ async function fichier64(fi) {
   if (fi.type !== 'application/pdf') return { b64: await photo(fi), mime: 'image/jpeg' };
   const u = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(fi); });
   return { b64: u.split(',')[1], mime: 'application/pdf' };
+}
+
+/* ---------- Documents (visite, assurance, vignette, permis) ---------- */
+const DOCN = { visite: 'Visite technique', assurance: 'Assurance', vignette: 'Vignette', permis: 'Permis de conduire' };
+const docsDe = (k, cle) => (D.documents || []).filter((r) => r.type === k && (k === 'permis' ? r.chauffeur_email === cle : String(r.vehicule_id) === String(cle)))
+  .sort((a, b) => (a.envoye_le < b.envoye_le ? 1 : -1));
+const pillDoc = (date, attente) => { if (attente) return '<span class="pill" style="background:#e7f1fb;color:#2b5fb4">À valider</span>'; if (!date) return '<span class="pill bad">Manquant</span>';
+  const j = joursAvant(date, D.aujourdhui); return `<span class="pill ${j < 0 ? 'bad' : j <= 30 ? 'warn' : 'ok'}">${j < 0 ? 'Échu' : j <= 30 ? j + ' j' : 'À jour'}</span>`; };
+/** Une ligne par document : date en vigueur, état, photos, historique des envois et envoi par l'admin (validé d'office). */
+function blocDoc(k, cle, date, champ) {
+  const L = docsDe(k, cle), att = L.find((r) => r.statut === 'À valider');
+  return `<div class="dr"><div><b>${DOCN[k]}</b><br>${pillDoc(date, att)}</div><div>
+   <div class="inl"><span class="mut">Fin de validité</span>${inp(champ, date, 'date')}${L[0] ? `<button class="b" data-dv="${esc(L[0].id)}">Voir le document</button>` : ''}
+    <span class="noprint inl"><input type="file" accept="image/*,application/pdf" data-df="${k}" data-dc="${esc(cle)}" hidden id="df-${k}"><label class="b s" for="df-${k}" style="cursor:pointer">Envoyer un nouveau document</label></span></div>
+   ${L.length ? `<div class="mut" style="margin-top:4px">${L.slice(0, 4).map((r) => `${fd(r.envoye_le)} · ${esc(r.par === r.chauffeur_email ? 'chauffeur' : 'admin')} · fin ${fd(r.date_fin)}${r.categories ? ' · cat. ' + esc(r.categories) : ''} · ${esc(r.statut)}${r.motif ? ' (' + esc(r.motif) + ')' : ''}`).join('<br>')}</div>` : ''}
+  </div></div>`;
+}
+async function voirDoc(id) {
+  const x = await srv('adminPhotoDocument', id), w = document.createElement('div'); w.className = 'vu';
+  const url = (u) => { if (x.mime !== 'application/pdf') return u; const b = atob(u.split(',')[1]), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return URL.createObjectURL(new Blob([a], { type: x.mime })); };
+  w.innerHTML = `<div>${[x.photo, x.photo2].filter(Boolean).map((u) => x.mime === 'application/pdf' ? `<p><a href="${url(u)}" target="_blank" download="document.pdf">Ouvrir le PDF</a></p>` : `<img src="${u}" alt="Document">`).join('')}<button class="b">Fermer</button></div>`;
+  w.onclick = (e) => { if (e.target === w || e.target.tagName === 'BUTTON') w.remove(); };
+  document.body.append(w);
+}
+/** Branche les boutons des blocs documents de l'écran affiché. */
+function brancherDocs(relire) {
+  document.querySelectorAll('[data-dv]').forEach((b) => b.onclick = () => voirDoc(b.dataset.dv));
+  document.querySelectorAll('[data-df]').forEach((i) => i.onchange = async () => {
+    const fi = i.files[0], k = i.dataset.df, date = (document.querySelector(`[data-k="${k === 'permis' ? 'permis_exp' : 'doc_' + k}"]`) || {}).value;
+    if (!fi) return;
+    if (!date) { alerte('Renseigne d\'abord la date de fin du document, puis choisis le fichier.'); return; }
+    const x = await fichier64(fi), cats = k === 'permis' ? (document.querySelector('[data-k="permis_cat"]') || {}).value : '';
+    await srv('adminEnvoyerDocument', k, i.dataset.dc, date, x.b64, x.mime, cats); flash = DOCN[k] + ' enregistré et validé.'; await charger(); relire && relire();
+  });
 }
 
 /* ---------- Véhicules (écran 4) ---------- */
@@ -145,16 +183,15 @@ function vehicules() {
     ${f('N° de carte Total', inp('carte', v.carte))}${f('Ancien n° de carte', inp('ancien_carte', v.ancien_carte))}
     ${f('Solde désiré = budget (DT)', inp('solde_desire', v.solde_desire, 'number'))}${f('Dernier solde connu', `<span class="ro">${nf(v.solde, 3)} DT</span> <span class="mut">${fd(v.solde_date)}</span>`)}
    </div>
-   <h3>Documents</h3><div class="grp">
-    ${f('Visite technique', inp('doc_visite', v.doc_visite, 'date'))}${f('Assurance', inp('doc_assurance', v.doc_assurance, 'date'))}
-    ${f('Assureur', inp('assureur', v.assureur))}${f('Vignette', inp('doc_vignette', v.doc_vignette, 'date'))}
-   </div><div class="mut">Renouvelé = change la date et Enregistrer. Alertes par e-mail à J-30, J-7 et à l'échéance.</div>
+   <h3>Documents</h3>${v.id ? (v.type === 'chariot' ? ['assurance'] : ['visite', 'assurance', 'vignette']).map((k) => blocDoc(k, v.id, v['doc_' + k], 'doc_' + k)).join('') : `<div class="grp">${f('Visite technique', inp('doc_visite', '', 'date'))}${f('Assurance', inp('doc_assurance', '', 'date'))}${f('Vignette', inp('doc_vignette', '', 'date'))}</div>`}
+   <div class="grp">${f('Assureur', inp('assureur', v.assureur))}</div>
+   <div class="mut">Le chauffeur envoie ses documents depuis son téléphone ; ils arrivent dans « À vérifier ». Tu peux aussi corriger une date (puis Enregistrer) ou envoyer le document toi-même : il est validé d'office. Rappels par e-mail à J-30, J-7 et à l'échéance, à toi et au chauffeur.</div>
    <h3>Vidange</h3><div class="grp">
     ${f('Intervalle (' + v.unite + ')', inp('vid_intervalle', v.vid_intervalle, 'number'))}${f('Huiles', inp('huile', v.huile))}
-    ${f('Dernière vidange (' + v.unite + ')', inp('vid_compteur', v.vid_compteur, 'number'))}${f('Date dernière vidange (facultative)', inp('vid_date', v.vid_date, 'date'))}
-    ${f('Prochaine vidange forcée (' + v.unite + ', facultatif)', inp('vid_prochaine', v.vid_prochaine, 'number'))}${v.id ? f('Prochaine', `<span class="pill ${v.vidange.etat}">${nf(v.vidange.prochaine)} ${v.unite} · reste ${nf(v.vidange.reste)}</span>`) : ''}
+    ${f('Dernière vidange (' + v.unite + ')', inp('vid_compteur', v.vid_compteur, 'number'))}${f('Date dernière vidange', inp('vid_date', v.vid_date, 'date'))}
+    ${v.id ? f('Prochaine', `<span class="pill ${v.vidange.etat}">${nf(v.vidange.prochaine)} ${v.unite} · reste ${nf(v.vidange.reste)}</span>`) : ''}
     ${v.id ? f('Facture dernière vidange', `${v.vid_facture ? `<a href="https://drive.google.com/file/d/${esc(v.vid_facture)}/view" target="_blank">Voir</a> · ` : ''}<label class="b s noprint" style="cursor:pointer">${v.vid_facture ? 'Remplacer' : 'Ajouter'} (photo ou PDF)<input type="file" accept="image/*,application/pdf" id="vf" hidden></label>`) : ''}
-   </div><div class="mut">Valeurs de départ : saisis le compteur de la dernière vidange (la date peut rester vide) puis Enregistrer. La prochaine vidange forcée remplace le calcul « dernière + intervalle » jusqu'à la vidange suivante.</div>
+   </div>
    ${v.id ? `<div class="inl noprint" style="margin-top:8px"><span class="mut">Vidange faite :</span><input type="date" id="vd" value="${D.aujourdhui}"><input id="vc" placeholder="Compteur" style="width:120px"><label class="b" style="cursor:pointer">📎 Facture<input type="file" accept="image/*,application/pdf" id="vcf" hidden></label><button class="b s" id="vok">Enregistrer la vidange</button></div>` : ''}
   </div>` : '<div class="card mut">Aucun véhicule. Clique sur Nouveau véhicule.</div>'}</div></div>`;
   document.querySelectorAll('[data-v]').forEach((b) => b.onclick = () => { sel.v = b.dataset.v; vehicules(); });
@@ -169,6 +206,7 @@ function vehicules() {
     if ($('vcf').files[0]) { const x = await fichier64($('vcf').files[0]); await srv('adminFactureVidange', v.id, x.b64, x.mime); }
     flash = 'Vidange enregistrée.'; await charger();
   };
+  brancherDocs();
   if ($('vf')) $('vf').onchange = async (e) => { if (e.target.files[0]) { const x = await fichier64(e.target.files[0]); await srv('adminFactureVidange', v.id, x.b64, x.mime); flash = 'Facture enregistrée.'; await charger(); } };
 }
 
@@ -187,13 +225,14 @@ function chauffeurs() {
     ${f('Véhicule', `<select data-k="vehicule_id"><option value="">—</option>${D.vehicules.filter((v) => v.statut !== 'Retiré').map((v) => `<option value="${v.id}" ${String(v.id) === String(x.vehicule_id) ? 'selected' : ''}>${esc(v.nom + ' · ' + v.immat)}</option>`).join('')}</select>`)}
     ${x.nouveau ? '' : f('Code PIN', `<span class="inl">${x.code ? `<b style="font-size:18px;letter-spacing:2px">${esc(x.code)}</b>` : ''}<input id="np" inputmode="numeric" placeholder="4 à 6 chiffres" style="width:130px"><button class="b" id="pok">${x.pin ? 'Changer' : 'Définir'}</button></span>`)}
    </div>
-   <h3>Permis</h3><div class="grp">${f('Catégorie', inp('permis_cat', x.permis_cat))}${f('Expiration', inp('permis_exp', x.permis_exp, 'date'))}${f('Remarque', inp('remarque', x.remarque))}</div>
+   <h3>Permis</h3>${x.nouveau ? `<div class="grp">${f('Expiration', inp('permis_exp', '', 'date'))}</div>` : blocDoc('permis', x.email, x.permis_exp, 'permis_exp')}<div class="grp">${f('Catégorie(s)', inp('permis_cat', x.permis_cat))}${f('Remarque', inp('remarque', x.remarque))}</div>
    <p class="mut">5 PIN faux = compte bloqué 15 min. Le PIN est visible ici seulement (comptes ejem.tn).${x.nouveau ? ' Enregistre d\'abord, puis définis le PIN.' : ''}</p>
   </div>` : '<div class="card mut">Aucun chauffeur.</div>'}</div></div>`;
   document.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => { sel.c = b.dataset.c; chauffeurs(); });
   $('nc').onclick = () => { sel.c = 'nouveau'; chauffeurs(); };
   if (!x) return;
   $('save').onclick = async () => { const o = lirechamps(); await srv('adminEnregistrerChauffeur', o, x.nouveau ? '' : x.email); sel.c = o.email.trim().toLowerCase(); flash = 'Chauffeur enregistré.'; await charger(); };
+  brancherDocs();
   if ($('pok')) $('pok').onclick = async () => { await srv('adminPin', x.email, $('np').value.trim()); flash = 'PIN enregistré. Transmets-le à ' + x.prenom + ' de vive voix ; il ne sera plus affiché.'; await charger(); };
   if ($('unb')) $('unb').onclick = async () => { await srv('adminDebloquer', x.email); await charger(); };
   if ($('off')) $('off').onclick = async () => { if (!confirm('Retirer ' + x.prenom + ' ? Son accès est coupé tout de suite, son historique est gardé.')) return; await srv('adminStatutChauffeur', x.email, true); await charger(); };
@@ -209,8 +248,13 @@ async function aVerifier() {
   const ch = (e) => D.chauffeurs.find((c) => c.email === e) || { prenom: e, nom: '' };
   let ia = {}; try { ia = JSON.parse(x.ia || '{}'); } catch (e) { }
   const champs = [['date', 'Date'], ['litres', 'Litres'], ['prix', 'Prix au litre'], ['montant', 'Montant TTC'], ['carte', 'Carte'], ['compteur', 'Compteur']];
-  $('page').innerHTML = `<div class="cp"><h1>Pleins à vérifier</h1><span class="mut">Les pleins sans anomalie sont déjà validés.</span></div>
-  <div class="wrap">${bandeau()}${!x ? '<div class="card" style="text-align:center;padding:50px"><div style="font-size:40px">✓</div><h2>Tout est vérifié</h2></div>' : `<div class="main">
+  const DV = (D.documents || []).filter((r) => r.statut === 'À valider');
+  const docsAV = DV.length ? `<div class="card"><h2>Documents à valider (${DV.length})</h2><div class="mut">Les rappels utilisent déjà la date envoyée. Valider la rend non modifiable par le chauffeur ; refuser remet la date précédente.</div>
+   ${DV.map((r) => { const c = ch(r.chauffeur_email), v = vehiculeDe(r.vehicule_id) || {}; return `<div class="dr"><div><b>${DOCN[r.type]}</b><br><span class="mut">${esc(c.prenom + ' ' + c.nom)}${r.type === 'permis' ? '' : '<br>' + esc((v.nom || '') + ' · ' + (v.immat || ''))}</span></div><div>
+    <div>Envoyé le ${fd(r.envoye_le)} · fin de validité proposée <b>${fd(r.date_fin)}</b>${r.date_prec ? ` <span class="mut">(avant : ${fd(r.date_prec)})</span>` : ''}${r.date_ia && r.date_ia !== r.date_fin ? ` <span class="mut">· lue par l'IA : ${fd(r.date_ia)}</span>` : ''}${r.categories ? ' · catégorie(s) <b>' + esc(r.categories) + '</b>' : ''}</div>
+    <div class="inl" style="margin-top:6px"><button class="b" data-dv="${esc(r.id)}">Voir le document</button><input data-dm="${esc(r.id)}" placeholder="Motif si refus" style="flex:1 1 200px"><button class="b ok2" data-dd="valider" data-di="${esc(r.id)}">✓ Valider</button><button class="b ko" data-dd="refuser" data-di="${esc(r.id)}">Refuser</button></div></div></div>`; }).join('')}</div>` : '';
+  $('page').innerHTML = `<div class="cp"><h1>À vérifier</h1><span class="mut">Les pleins sans anomalie sont déjà validés.</span></div>
+  <div class="wrap">${bandeau()}${docsAV}${!x ? (DV.length ? '' : '<div class="card" style="text-align:center;padding:50px"><div style="font-size:40px">✓</div><h2>Tout est vérifié</h2></div>') : `<h2 style="margin:4px 0 10px">Pleins à vérifier</h2><div class="main">
    <div class="list">${Q.map((p) => { const v = vehiculeDe(p.vehicule_id) || {}; return `<button class="vc ${p === x ? 'on' : ''}" data-a="${p.id}" style="grid-template-columns:1fr"><span><b>${esc(ch(p.chauffeur_email).prenom)}</b> <span class="mut">${fd(p.date)}</span><br><span class="mut">${esc(v.nom || '')} · ${esc(v.immat || '')}</span><span class="pills"><span class="pill warn">${esc(String(p.alertes).split(' | ')[0].slice(0, 40))}</span><b style="margin-left:auto">${nf(p.montant, 3)}</b></span></span></button>`; }).join('')}</div>
    <div class="card"><h2 style="font-size:20px">${esc(ch(x.chauffeur_email).prenom + ' ' + ch(x.chauffeur_email).nom)}</h2><div class="mut">${esc((vehiculeDe(x.vehicule_id) || {}).nom || '')} · ${esc(x.type)} · envoyé le ${fd(x.envoye_le)}${x.corrige === 'oui' ? ' · <b>chiffres corrigés à la main</b>' : ''}</div>
     ${String(x.alertes).split(' | ').map((a) => `<div class="msg warn" style="margin:8px 0 0">! ${esc(a)}</div>`).join('')}
@@ -221,6 +265,12 @@ async function aVerifier() {
      <button class="b ok2" data-d="valider">✓ Valider</button><button class="b s" data-d="corriger">Corriger</button><button class="b ko" data-d="rejeter">Rejeter</button></div>
    </div></div>`}</div>`;
   document.querySelectorAll('[data-a]').forEach((b) => b.onclick = () => { sel.a = b.dataset.a; aVerifier(); });
+  document.querySelectorAll('[data-dv]').forEach((b) => b.onclick = () => voirDoc(b.dataset.dv));
+  document.querySelectorAll('[data-dd]').forEach((b) => b.onclick = async () => {
+    const id = b.dataset.di, m = document.querySelector(`[data-dm="${id}"]`).value.trim();
+    if (b.dataset.dd === 'refuser' && !m) { alerte('Écris le motif du refus : il est envoyé au chauffeur.'); return; }
+    await srv('adminDocument', id, b.dataset.dd, m); flash = b.dataset.dd === 'valider' ? 'Document validé.' : 'Document refusé : le chauffeur est prévenu par e-mail.'; await charger();
+  });
   if (!x) return;
   document.querySelectorAll('[data-d]').forEach((b) => b.onclick = async () => {
     const v = {}; document.querySelectorAll('[data-r]').forEach((i) => v[i.dataset.r] = i.value);
@@ -258,7 +308,7 @@ async function historique() {
 }
 
 /* ---------- Tableau de bord (écran 7) ---------- */
-let per = null, ca = {}, scores = {}, recapV = '';
+let per = null, scores = {}, recapV = '';
 function periodes() {
   const m = D.aujourdhui.slice(0, 7), p = moisMoins(m, 1);
   return [[p, nomMois(p), [p]], [m, nomMois(m) + ' (en cours)', [m]], ['3', '3 derniers mois', [moisMoins(m, 3), moisMoins(m, 2), p]], ['12', '12 derniers mois', Array.from({ length: 12 }, (_, i) => moisMoins(m, 12 - i))]];
@@ -280,7 +330,7 @@ async function tableau() {
   const vr = recapV && V[0], ops = vr ? D.pleins.filter((p) => String(p.vehicule_id) === recapV && liste.includes(p.mois)).sort((a, b) => (a.date < b.date ? 1 : -1)) : [];
   const S = V.map((v) => ({ v, s: stats(v, liste) })), T = (k) => S.reduce((t, x) => t + (x.s[k] || 0), 0);
   const kmCam = S.filter((x) => x.v.unite === 'km').reduce((t, x) => t + x.s.km, 0), lCam = S.filter((x) => x.v.unite === 'km').reduce((t, x) => t + x.s.litres, 0);
-  const tot = T('fuel') + T('autres'), cle = liste[0] + '_' + liste[liste.length - 1], c = ca[cle];
+  const tot = T('fuel') + T('autres');
   const al = [];
   S.forEach(({ v, s }) => {
     if (s.fuel > s.budget && s.budget) al.push(['bad', `${v.nom} : budget dépassé (${nf(s.fuel)} DT pour ${nf(s.budget)} DT).`]);
@@ -291,10 +341,9 @@ async function tableau() {
   const nv = D.pleins.filter((p) => p.statut === 'À vérifier').length; if (nv) al.push(['warn', nv + ' plein(s) à vérifier.']);
   const mois12 = Array.from({ length: 12 }, (_, i) => moisMoins(D.aujourdhui.slice(0, 7), 11 - i)), dep = mois12.map((m) => V.reduce((t, v) => t + stats(v, [m]).fuel, 0)), mx = Math.max(1, ...dep);
   const sc = scores[liste[liste.length - 1]];
-  $('page').innerHTML = `<div class="cp"><h1>${vr ? 'Récap ' + esc(vr.nom + ' · ' + vr.immat) : 'Tableau de bord du parc'}</h1><select class="in noprint" id="per">${P.map((p) => `<option value="${p[0]}" ${p[0] === per ? 'selected' : ''}>${p[1]}</option>`).join('')}</select><select class="in noprint" id="rv"><option value="">Tout le parc</option>${D.vehicules.map((v) => `<option value="${v.id}" ${String(v.id) === recapV ? 'selected' : ''}>${esc(v.nom + ' · ' + v.immat)}</option>`).join('')}</select><button class="b p" onclick="window.print()">Générer le récap (PDF)</button></div>
+  $('page').innerHTML = `<div class="cp"><h1>${vr ? 'Récap ' + esc(vr.nom + ' · ' + vr.immat) : 'Tableau de bord du parc'}</h1><select class="in noprint" id="per">${P.map((p) => `<option value="${p[0]}" ${p[0] === per ? 'selected' : ''}>${p[1]}</option>`).join('')}</select><select class="in noprint" id="rv"><option value="">Tout le parc</option>${D.vehicules.map((v) => `<option value="${v.id}" ${String(v.id) === recapV ? 'selected' : ''}>${esc(v.nom + ' · ' + v.immat)}</option>`).join('')}</select><button class="b p" id="pdf">Télécharger en PDF</button></div>
   <div class="wrap">${bandeau()}<h2 style="margin:0 0 10px">${esc(libelle)}</h2>
-   <div class="kp">${[[nf(tot) + ' DT', 'Coût total TTC (carburant, autres achats, vidanges)'], [nf(T('fuel')) + ' DT', 'Carburant TTC · budget ' + nf(T('budget'))], [nf(T('litres')) + ' L', 'Litres'], [nf(kmCam) + ' km', 'Km parcourus (camions)'], [kmCam ? nf(lCam / kmCam * 100, 1) : '–', 'L/100 km moyen'], [T('tickets'), 'Tickets'],
-     [c == null ? '–' : nf(c) + ' DT', c === undefined ? 'CA HT Odoo : chargement…' : c === null ? 'CA HT Odoo : non configuré' : 'CA HT facturé · Odoo'], [c ? nf(tot / 1.19 / c * 100, 2) + ' %' : '–', 'Coût du parc HT / CA']].map((k) => `<div><b>${k[0]}</b><small>${k[1]}</small></div>`).join('')}</div>
+   <div class="kp">${[[nf(tot) + ' DT', 'Coût total TTC (carburant, autres achats, vidanges)'], [nf(T('fuel')) + ' DT', 'Carburant TTC · budget ' + nf(T('budget'))], [nf(T('litres')) + ' L', 'Litres'], [nf(kmCam) + ' km', 'Km parcourus (camions)'], [kmCam ? nf(lCam / kmCam * 100, 1) : '–', 'L/100 km moyen'], [T('tickets'), 'Tickets']].map((k) => `<div><b>${k[0]}</b><small>${k[1]}</small></div>`).join('')}</div>
    <div class="card"><h2>Par véhicule</h2><div class="tw"><table><thead><tr><th>Véhicule</th><th>Conducteur</th><th class="r">Km / h</th><th class="r">Litres</th><th class="r">Conso</th><th class="r">Objectif</th><th class="r">Tickets</th><th class="r">Carburant TTC</th><th class="r">Budget</th><th class="r">Écart</th><th class="r">Coût/km</th><th class="r">Coût global</th></tr></thead>
     <tbody>${S.map(({ v, s }) => `<tr><td><b>${esc(v.nom)}</b><br><span class="mut">${esc(v.immat)}</span></td><td>${esc((conducteur(v) || {}).prenom || '–')}</td><td class="r">${nf(s.km)} ${v.unite}</td><td class="r">${nf(s.litres, 1)}</td><td class="r">${nf(s.conso, 1)}</td><td class="r">${nf(v.objectif, 1)}</td><td class="r">${s.tickets}</td><td class="r">${nf(s.fuel, 3)}</td><td class="r">${nf(s.budget)}</td><td class="r" style="color:var(--${s.budget - s.fuel < 0 ? 'bad' : 'ok'})">${nf(s.budget - s.fuel)}</td><td class="r">${v.unite === 'km' && s.km ? nf((s.fuel + s.autres) / s.km, 3) : '–'}</td><td class="r">${nf(s.fuel + s.autres, 3)}</td></tr>`).join('')}</tbody></table></div></div>
    <div class="card"><h2>Consommation et objectif</h2>${S.filter((x) => x.s.conso != null).map(({ v, s }) => { const m = Math.max(s.conso, v.objectif) * 1.2, cl = s.conso > v.objectif * 1.3 ? 'bad' : s.conso < v.objectif * 0.7 ? 'warn' : 'ok'; return `<div class="inl" style="margin:8px 0"><span style="width:160px">${esc(v.nom)}</span><span class="trk" style="flex:1"><span style="width:${s.conso / m * 100}%;background:var(--${cl})"></span><i style="left:${v.objectif / m * 100}%"></i></span><b style="width:60px;text-align:right">${nf(s.conso, 1)}</b></div>`; }).join('') || '<span class="mut">Pas encore assez de pleins.</span>'}<div class="mut">Trait noir : objectif.</div></div>
@@ -305,7 +354,13 @@ async function tableau() {
   </div>`;
   $('per').onchange = (e) => { per = e.target.value; tableau(); };
   $('rv').onchange = (e) => { recapV = e.target.value; tableau(); };
-  if (!(cle in ca)) google.script.run.withSuccessHandler((r) => { ca[cle] = r; if (onglet === 't') tableau(); }).adminCA(liste[0] + '-01', liste[liste.length - 1] + '-31');
+  $('pdf').onclick = async () => {
+    const titre = (vr ? 'Récap ' + vr.nom + ' · ' + vr.immat : 'Tableau de bord du parc') + ' · ' + libelle;
+    const r = await srv('adminPdf', document.querySelector('#page .wrap').innerHTML, titre);
+    const b = atob(r.b64), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+    const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob([a], { type: 'application/pdf' })); l.download = r.nom; document.body.append(l); l.click(); l.remove();
+    flash = 'PDF « ' + r.nom + ' » téléchargé (copie dans le dossier Drive des photos).'; tableau();
+  };
   if (liste.length === 1 && !sc) google.script.run.withSuccessHandler((r) => { scores[liste[0]] = r; if (onglet === 't') tableau(); }).adminScores(liste[0]);
 }
 
@@ -315,9 +370,9 @@ async function recharges() {
   if (!R) { R = await srv('adminRecharges'); R.forEach((x) => { montants[x.id] = x.bloque ? 0 : x.besoin; }); }
   const mois = moisMoins(D.aujourdhui.slice(0, 7), 1), clos = D.moisClos.includes(mois), nv = D.pleins.filter((p) => p.mois === mois && p.statut === 'À vérifier').length;
   const tot = R.reduce((t, x) => t + num(montants[x.id]), 0), besoin = R.reduce((t, x) => t + x.besoin, 0);
-  $('page').innerHTML = `<div class="cp"><h1>Clôture de ${nomMois(mois)} et recharges</h1><button class="b p" id="go" ${nv || fait ? 'disabled' : ''}>Clôturer, envoyer à Odoo et recharger</button></div>
+  $('page').innerHTML = `<div class="cp"><h1>Clôture de ${nomMois(mois)} et recharges</h1><button class="b p" id="go" ${nv || fait ? 'disabled' : ''}>Clôturer et recharger</button></div>
   <div class="wrap">${bandeau()}${nv ? `<div class="msg warn">${nv} plein(s) de ${nomMois(mois)} à vérifier : traite-les d'abord (onglet Pleins à vérifier).</div>` : ''}${clos && !fait ? `<div class="msg ok">${nomMois(mois)} est déjà clôturé.</div>` : ''}
-   ${fait ? `<div class="card" style="border-color:var(--pri)"><h2>Fait en un clic</h2><div>✓ ${nomMois(mois)} clôturé : plus aucune modification possible.</div><div>${fait.odoo.erreur ? '⚠ Odoo non envoyé : ' + esc(fait.odoo.erreur) : '✓ Envoyé à Odoo : ' + fait.odoo.envoyes + ' plein(s).'}</div><div>✓ Ordre de recharge ${esc(fait.numero)} créé (${fait.lignes} carte(s)) et envoyé à ${esc(D.params.email_notif)}. <a href="${esc(fait.pdf)}" target="_blank">Ouvrir le PDF</a></div></div>` : ''}
+   ${fait ? `<div class="card" style="border-color:var(--pri)"><h2>Fait en un clic</h2><div>✓ ${nomMois(mois)} clôturé : plus aucune modification possible.</div><div>✓ Ordre de recharge ${esc(fait.numero)} créé (${fait.lignes} carte(s)) et envoyé à ${esc(D.params.email_notif)}. <a href="${esc(fait.pdf)}" target="_blank">Ouvrir le PDF</a></div></div>` : ''}
    <div class="inl" style="margin-bottom:12px"><span class="mut">Montant global décidé ce mois</span><input id="glob" style="width:120px;text-align:right"> DT <button class="b" id="rep">Répartir selon les besoins</button></div>
    <div class="kp"><div><b>${nf(besoin)} DT</b><small>Besoin total (solde désiré − solde lu)</small></div><div><b>${nf(tot)} DT</b><small>Recharge retenue</small></div><div><b>${R.filter((x) => x.bloque && !forces[x.id]).length}</b><small>Carte(s) bloquée(s) : ticket manquant</small></div></div>
    <div class="card"><h2>Par carte</h2><div class="mut">Contrôle : ancien solde + recharges − tickets doit donner le solde lu sur le dernier ticket. Écart de plus de 5 DT = dépense sans ticket : la carte n'est pas rechargée.</div><div class="tw"><table style="margin-top:8px"><thead><tr><th>Véhicule</th><th>Carte</th><th class="r">Solde désiré</th><th class="r">Dernier solde lu</th><th class="r">Solde attendu</th><th>Contrôle</th><th class="r">À recharger</th><th class="r">Recharge retenue</th></tr></thead>
@@ -329,7 +384,7 @@ async function recharges() {
   document.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => { const x = R.find((r) => String(r.id) === b.dataset.f); forces[x.id] = true; montants[x.id] = x.besoin; recharges(); });
   $('rep').onclick = () => { const g = num($('glob').value), A = R.filter((x) => !x.bloque || forces[x.id]), n = A.reduce((t, x) => t + x.besoin, 0), k = n ? Math.min(1, g / n) : 0; A.forEach((x) => montants[x.id] = Math.floor(x.besoin * k)); recharges(); };
   $('go').onclick = async () => {
-    if (!confirm(`Clôturer ${nomMois(mois)}, envoyer ses pleins à Odoo et créer l'ordre de recharge de ${nf(tot)} DT ?`)) return;
+    if (!confirm(`Clôturer ${nomMois(mois)} et créer l'ordre de recharge de ${nf(tot)} DT ?`)) return;
     fait = await srv('adminCloturer', mois, R.map((x) => ({ vehicule_id: x.id, montant: montants[x.id], force: !!forces[x.id] })));
     await charger(); // R et les montants restent affichés tels qu'envoyés
   };
@@ -341,8 +396,7 @@ function parametres() {
   $('page').innerHTML = `<div class="cp"><h1>Paramètres</h1><button class="b p" id="save">Enregistrer</button></div><div class="wrap">${bandeau()}<div class="card">
    <h3>E-mails et ordre de recharge</h3><div class="grp">${f('E-mail des notifications', inp('email_notif', p.email_notif, 'email'))}${f('Commerciale Total (nom)', inp('commerciale_total', p.commerciale_total))}${f('Commerciale Total (e-mail)', inp('commerciale_total_email', p.commerciale_total_email, 'email'))}</div>
    <h3>Lecture automatique</h3><div class="grp">${f('Modèle Gemini', inp('ia_modele', p.ia_modele))}${f('Clés', `<span>Gemini <span class="pill ${c.gemini ? 'ok' : 'warn'}">${c.gemini ? 'présente' : 'absente'}</span> Mistral <span class="pill ${c.mistral ? 'ok' : ''}">${c.mistral ? 'présente' : 'absente'}</span></span>`)}</div>
-   <h3>Odoo (envoi des pleins et CA)</h3><div class="grp">${f('Adresse Odoo', inp('odoo_url', p.odoo_url))}${f('Base de données', inp('odoo_db', p.odoo_db))}${f('Id du type de service Carburant', inp('odoo_type_carburant', p.odoo_type_carburant, 'number'))}${f('Clé API', `<span class="pill ${c.odoo ? 'ok' : 'warn'}">${c.odoo ? 'présente' : 'absente'}</span>`)}</div>
-   <p class="mut">Les clés se mettent dans Apps Script › Paramètres du projet › Propriétés du script (GEMINI_KEY, MISTRAL_KEY, ODOO_KEY), jamais ici ni dans une conversation. Teste Odoo sur le staging avant la production.</p>
+   <p class="mut">Les clés se mettent dans Apps Script › Paramètres du projet › Propriétés du script (GEMINI_KEY, MISTRAL_KEY), jamais ici ni dans une conversation.</p>
    <p><a href="${esc(D.registre)}" target="_blank">Ouvrir le registre Google Sheet</a> · Connecté : ${esc(D.moi)}</p></div></div>`;
   $('save').onclick = async () => { await srv('adminParametres', lirechamps()); flash = 'Paramètres enregistrés.'; await charger(); };
 }

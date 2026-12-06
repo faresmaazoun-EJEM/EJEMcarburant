@@ -76,7 +76,7 @@ test('recharge : un ticket manquant bloque la carte', () => {
   assert.equal(r.bloque, true); assert.equal(r.ecart, 63.6);
 });
 
-test('clôture : refusée s\'il reste des pleins à vérifier, sinon Odoo + ordre de recharge en un clic', () => {
+test('clôture : refusée s\'il reste des pleins à vérifier, sinon ordre de recharge en un clic, rien vers Odoo', () => {
   const { g, id, plein } = parc('2026-11-28');
   plein({ compteur: 115400, date: '2026-11-27' });
   plein({ compteur: 115800, date: '2026-11-27', montant: 80 });
@@ -86,46 +86,114 @@ test('clôture : refusée s\'il reste des pleins à vérifier, sinon Odoo + ordr
   vmAujourdhui(g, '2026-12-01'); g.adminDecision(p.id, 'corriger', { montant: 88.2 }, 'Montant relu sur la photo'); vmAujourdhui(g, '2026-12-05');
 
   const appels = [];
-  g.reseau = (u, o) => { appels.push({ u, corps: JSON.parse(o.payload), h: o.headers }); return { getResponseCode: () => 200, getContentText: () => '[' + appels.length + ']' }; };
+  g.reseau = (u) => { appels.push(u); return { getResponseCode: () => 200, getContentText: () => '{}' }; };
   assert.throws(() => g.adminCloturer('2026-13', []), /Mois invalide/);
-  g.adminParametres({ odoo_url: 'https://ejem-staging.odoo.com/', odoo_db: 'ejem-staging', odoo_type_carburant: '5' });
-  g.props.ODOO_KEY = 'cle';
   g.mails.length = 0;
   const r = g.adminCloturer('2026-11', [{ vehicule_id: id, montant: 500 }]);
-  assert.equal(r.odoo.erreur, ''); assert.equal(r.odoo.envoyes, 2);
-  const services = appels.filter((a) => a.u.endsWith('/json/2/fleet.vehicle.log.services/create'));
-  assert.equal(services.length, 2);
-  assert.equal(services[0].corps.vals_list[0].vehicle_id, 3); assert.equal(services[0].corps.vals_list[0].service_type_id, 5);
-  assert.equal(services[0].h['X-Odoo-Database'], 'ejem-staging'); assert.equal(services[0].h.Authorization, 'bearer cle');
-  assert.equal(appels.filter((a) => a.u.includes('fleet.vehicle.odometer')).length, 2);
-  assert.equal(appels.filter((a) => a.u.includes('ir.attachment')).length, 2);
+  assert.equal(r.odoo, undefined); assert.equal(appels.length, 0, 'aucun appel réseau (Odoo retiré)');
   assert.deepEqual(g.moisClos_(), ['2026-11']);
   assert.equal(g.lire_onglet_('Recharges').length, 1);
   assert.match(g.mails[0].subject, /Ordre de recharge OR-2026-12/); assert.equal(g.mails[0].attachments[0].type, 'application/pdf');
-  // Rien n'est envoyé deux fois
-  appels.length = 0; g.adminCloturer('2026-11', []);
-  assert.equal(appels.filter((a) => a.u.includes('log.services')).length, 0);
+  assert.doesNotMatch(g.mails[0].htmlBody, /Odoo/);
+  assert.equal(typeof g.adminCA, 'undefined'); assert.equal(typeof g.envoyerOdoo_, 'undefined');
   // Le mois clôturé est verrouillé pour les chauffeurs
   assert.equal(g.moisVerrouille('2026-11', '2026-12-01', g.moisClos_()), true);
 });
 
-test('clôture sans Odoo configuré : le reste se fait quand même', () => {
-  const { g, id } = parc();
-  const r = g.adminCloturer('2026-11', [{ vehicule_id: id, montant: 100 }]);
-  assert.match(r.odoo.erreur, /non renseigné|non configuré/);
-  assert.equal(g.lire_onglet_('Recharges').length, 1);
-});
-
 function vmAujourdhui(g, d) { require('vm').runInContext(`aujourdhui_ = function () { return '${d}'; }`, g); }
 
-test('vidange de départ sans date, prochaine forcée, facture', () => {
+test('vidange : compteur et date obligatoires, facture', () => {
   const { g, id } = parc();
-  g.adminEnregistrerVehicule({ id, nom: 'Iveco Daily 35C15', immat: '4212 TU 240', type: 'camion', vid_prochaine: '118000' });
-  assert.equal(g.adminDonnees().vehicules[0].vidange.prochaine, 118000);
-  g.adminVidange(id, 112000, '');
+  assert.throws(() => g.adminVidange(id, 112000, ''), /obligatoires/);
+  g.adminVidange(id, 112000, '2026-11-20');
   const v = g.trouver_('Vehicules', 'id', id);
-  assert.equal(v.vid_compteur, '112000'); assert.equal(v.vid_date, ''); assert.equal(v.vid_prochaine, '', 'une vidange efface la prochaine forcée');
+  assert.equal(v.vid_compteur, '112000'); assert.equal(v.vid_date, '2026-11-20');
   assert.throws(() => g.adminFactureVidange(id, photo, 'text/html'), /photo ou en PDF/);
   g.adminFactureVidange(id, photo, 'application/pdf');
   assert.ok(g.trouver_('Vehicules', 'id', id).vid_facture);
+});
+
+test('documents : envoi chauffeur, rappel immédiat, validation, verrou, refus et e-mails', () => {
+  const { g, id, c } = parc();
+  const docs = () => g.appel({ action: 'documents', jeton: c.jeton }).docs;
+  assert.deepEqual(docs().map((d) => d.k), ['visite', 'assurance', 'vignette', 'permis']);
+  assert.deepEqual(g.appel({ action: 'accueil', jeton: c.jeton }).reste, ['Visite technique', 'Assurance', 'Vignette', 'Permis de conduire']);
+  assert.match(g.appel({ action: 'envoyerDocument', jeton: c.jeton, k: 'permis', date: '2029-06-30', photo }).erreur, /catégorie/);
+  assert.match(g.appel({ action: 'envoyerDocument', jeton: c.jeton, k: 'assurance', date: '2026-12-20' }).erreur, /photo/);
+
+  g.mails.length = 0;
+  const r = g.appel({ action: 'envoyerDocument', jeton: c.jeton, k: 'assurance', date: '2026-12-20', photo, ia: { date: '2026-12-21' } });
+  assert.equal(r.ok, true, r.erreur);
+  assert.equal(g.trouver_('Vehicules', 'id', id).doc_assurance, '2026-12-20', 'la date sert tout de suite aux rappels');
+  assert.equal(r.docs.find((d) => d.k === 'assurance').etat, 'avalider');
+  const m = g.mails[0];
+  assert.equal(m.to, 'vehicule@ejem.tn'); assert.equal(m.cc, 'nidhal@ejem.tn'); assert.equal(m.attachments.length, 1);
+  assert.match(m.subject, /Iveco Daily 35C15 4212 TU 240 · Envoi · Assurance · Nidhal/);
+  assert.match(m.htmlBody, /Date lue par l'IA/); assert.match(m.htmlBody, /Envoyé le/);
+
+  // modification avant validation : même ligne, e-mail « Modification »
+  g.appel({ action: 'envoyerDocument', jeton: c.jeton, k: 'assurance', date: '2026-12-31', photo });
+  assert.equal(g.lire_onglet_('Documents').length, 1);
+  assert.match(g.mails[1].subject, /Modification · Assurance/);
+
+  g.utilisateur = 'fares@ejem.tn';
+  const doc = g.adminDonnees().documents[0];
+  assert.equal(doc.statut, 'À valider'); assert.equal(doc.date_fin, '2026-12-31');
+  g.adminDocument(doc.id, 'valider', '');
+  assert.equal(docs().find((d) => d.k === 'assurance').etat, 'bientot', 'à 25 jours : renouvelable');
+
+  // Un document validé loin de l'échéance n'est plus modifiable par le chauffeur
+  g.appel({ action: 'envoyerDocument', jeton: c.jeton, k: 'visite', date: '2027-06-01', photo });
+  g.adminDocument(g.adminDonnees().documents.find((d) => d.type === 'visite').id, 'valider', '');
+  assert.match(g.appel({ action: 'envoyerDocument', jeton: c.jeton, k: 'visite', date: '2027-07-01', photo }).erreur, /plus modifiable/);
+
+  // Permis : catégories, puis refus = date précédente remise et chauffeur prévenu
+  g.appel({ action: 'envoyerDocument', jeton: c.jeton, k: 'permis', date: '2029-06-30', categories: ['B', 'Pirate'], photo, photo2: photo });
+  assert.equal(g.trouver_('Chauffeurs', 'email', 'nidhal@ejem.tn').permis_cat, 'B');
+  assert.equal(g.mails[g.mails.length - 1].attachments.length, 2);
+  const pe = g.adminDonnees().documents.find((d) => d.type === 'permis');
+  assert.throws(() => g.adminDocument(pe.id, 'refuser', ''), /Motif/);
+  g.mails.length = 0;
+  g.adminDocument(pe.id, 'refuser', 'Photo floue');
+  assert.equal(g.trouver_('Chauffeurs', 'email', 'nidhal@ejem.tn').permis_exp, '');
+  assert.equal(g.mails[0].to, 'nidhal@ejem.tn'); assert.match(g.mails[0].htmlBody, /Photo floue/);
+  assert.equal(docs().find((d) => d.k === 'permis').refus, 'Photo floue');
+
+  // L'admin envoie lui-même : validé d'office
+  g.adminEnvoyerDocument('vignette', id, '2027-12-31', photo, 'application/pdf', '');
+  assert.equal(docs().find((d) => d.k === 'vignette').etat, 'ok');
+  assert.throws(() => g.adminEnvoyerDocument('vignette', id, '', photo, 'image/jpeg'), /Date/);
+});
+
+test('chariot : assurance seulement ; rappels d\'échéance aussi au chauffeur', () => {
+  const { g, id } = parc();
+  g.adminEnregistrerVehicule({ id, nom: 'Iveco Daily 35C15', immat: '4212 TU 240', type: 'camion', doc_assurance: '2026-12-20' });
+  g.adminEnregistrerChauffeur({ email: 'nidhal@ejem.tn', prenom: 'Nidhal', nom: 'Zouaoui', vehicule_id: id, permis_exp: '2026-12-10' }, 'nidhal@ejem.tn');
+  g.mails.length = 0;
+  g.alertesQuotidiennes();
+  assert.equal(g.mails.length, 2);
+  assert.match(g.mails[0].htmlBody, /Assurance expire dans 15 j/); assert.match(g.mails[0].htmlBody, /Permis de Nidhal Zouaoui expire dans 5 j/);
+  assert.equal(g.mails[1].to, 'nidhal@ejem.tn'); assert.match(g.mails[1].subject, /Rappel/);
+  g.mails.length = 0; g.alertesQuotidiennes(); assert.equal(g.mails.length, 0, 'une seule fois par seuil');
+  const ch = g.adminEnregistrerVehicule({ nom: 'Chariot Hangcha 30', immat: 'ES 36252', type: 'chariot' });
+  assert.deepEqual(g.docsApplicables_(g.trouver_('Vehicules', 'id', ch)).map((d) => d.k), ['assurance', 'permis']);
+});
+
+test('e-mail pour chaque action : plein avec 2 photos et chiffres IA, PIN faux et blocage, pas de connexion', () => {
+  const { g, plein } = parc();
+  g.mails.length = 0;
+  g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '1234' });
+  assert.equal(g.mails.length, 0, 'pas d\'e-mail pour une connexion réussie');
+  plein({ compteur: 115400, station: 'Total Radès' });
+  let m = g.mails[0];
+  assert.equal(m.attachments.length, 2); assert.equal(m.cc, 'nidhal@ejem.tn');
+  assert.match(m.subject, /Plein 88\.200 DT · Nidhal/); assert.match(m.htmlBody, /Total Radès/); assert.match(m.htmlBody, /Envoyé le/);
+  g.appel({ action: 'enregistrer', jeton: g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '1234' }).jeton, type: 'Carburant', ticket: photo, compteurPhoto: photo,
+    ia: { montant: 90 }, valeurs: { date: '2026-12-05', litres: 40, prix: 2.205, montant: 88.2, carte: '0602', compteur: 115800 } });
+  assert.match(g.mails[g.mails.length - 1].htmlBody, /lu par l'IA : 90/);
+  g.mails.length = 0;
+  for (let i = 0; i < 5; i++) g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '9999' });
+  assert.equal(g.mails.length, 5);
+  assert.match(g.mails[0].subject, /Code PIN faux/); assert.equal(g.mails[0].cc, '');
+  assert.match(g.mails[4].subject, /Compte bloqué/);
 });

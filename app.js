@@ -1,4 +1,4 @@
-/* EJEM Carburant – page chauffeur : connexion, accueil, nouveau plein, historique. */
+/* EJEM Carburant – page chauffeur : connexion, accueil, nouveau plein, historique, documents. */
 (() => {
   const A = document.getElementById('app');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -63,9 +63,9 @@
     const v = data.vehicule;
     A.innerHTML = `<div class="top"><img src="logo.png" alt=""><div><b>Bonjour ${esc(data.chauffeur.prenom)}</b><small>${esc(v.nom)} · ${esc(v.immat)} · ${v.age < 1 ? 'moins d\'1 an' : v.age + (v.age > 1 ? ' ans' : ' an')}</small></div><button id="out">Se déconnecter</button></div>
       <div class="scr">${corps}</div>
-      <nav class="tabs">${[['a', '▦', 'Tableau de bord'], ['p', '＋', 'Nouveau plein'], ['h', '☰', 'Historique']].map(([k, i, t]) => `<button data-t="${k}" class="${k === onglet ? 'on' : ''}"><i>${i}</i>${t}</button>`).join('')}</nav>`;
+      <nav class="tabs">${[['a', '▦', 'Accueil'], ['p', '＋', 'Nouveau plein'], ['h', '☰', 'Historique'], ['d', '▤', 'Documents' + (data.reste && data.reste.length ? ` (${data.reste.length})` : '')]].map(([k, i, t]) => `<button data-t="${k}" class="${k === onglet ? 'on' : ''}"><i>${i}</i>${t}</button>`).join('')}</nav>`;
     document.getElementById('out').onclick = () => { jeton = null; stock.set('jeton', null); data = null; login(); };
-    A.querySelectorAll('[data-t]').forEach((b) => b.onclick = () => ({ a: accueil, p: nouveau, h: historique })[b.dataset.t]());
+    A.querySelectorAll('[data-t]').forEach((b) => b.onclick = () => ({ a: accueil, p: nouveau, h: historique, d: () => documents() })[b.dataset.t]());
     window.scrollTo(0, 0);
   }
 
@@ -76,6 +76,7 @@
     }
     const v = data.vehicule, vd = data.vidange, m = data.mois, ch = v.type === 'chariot', u = ch ? 'h' : 'km';
     const photo = v.photo ? `<div class="c photo"><img src="${v.photo}" alt="${esc(v.nom)}"></div>` : '';
+    const prof = profil();
     const vid = vd.etat !== 'ok' ? `<div class="alert ${vd.etat}">🔧 Vidange ${vd.reste < 0 ? 'dépassée de ' + nf(-vd.reste) : 'dans ' + nf(vd.reste)} ${u}. ${vd.etat === 'bad' ? 'À faire tout de suite.' : 'Préviens l\'administrateur.'}</div>` : '';
     const sc = m.score == null ? '' : `<div class="c"><h3>Mon score de ${nomMois(m.mois)}</h3><div class="row"><span class="big">${m.score}<small style="font-size:15px"> / 100</small></span><span class="pill ${m.score >= 80 ? 'ok' : m.score >= 60 ? 'warn' : 'bad'}">${m.score >= 80 ? 'Très bon' : m.score >= 60 ? 'À améliorer' : 'À revoir'}</span></div>${m.scorePrec != null ? `<div class="mut" style="margin-top:6px">${m.score >= m.scorePrec ? '▲' : '▼'} ${Math.abs(m.score - m.scorePrec)} points par rapport au mois dernier</div>` : ''}</div>`;
     const carte = `<div class="c"><h3>Ma carte Total …${esc(v.carte)}</h3><div class="row"><span class="big">${nf(v.solde, 3)}<small style="font-size:15px"> DT</small></span><span class="mut">${v.solde_date ? 'ticket du ' + fd(v.solde_date) : ''}</span></div><div class="mut">Dernier solde connu de la carte</div></div>`;
@@ -83,10 +84,11 @@
     const budget = v.budget ? `<div class="c"><h3>Budget du mois</h3><div class="row"><span class="big">${nf(m.depense)}<small style="font-size:15px"> / ${nf(v.budget)} DT</small></span><span class="pill ${cb}">${p} %</span></div><div class="bar"><span style="width:${Math.min(p, 100)}%;background:var(--${cb === 'ok' ? 'sec' : cb})"></span></div><div class="mut">Reste ${nf(Math.max(v.budget - m.depense, 0))} DT</div></div>` : '';
     const conso = m.conso == null ? '' : `<div class="c"><h3>Ma consommation</h3><div class="row"><span class="big">${nf(m.conso, 1)}</span><span class="pill ${m.conso <= v.objectif ? 'ok' : m.conso <= v.objectif * 1.1 ? 'warn' : 'bad'}">Objectif ${nf(v.objectif, 1)}</span></div><div class="mut">${ch ? 'litres par heure' : 'L/100 km'} ce mois</div></div>`;
     const act = `<div class="c"><h3>Activité du mois</h3><div class="row"><span>${ch ? 'Heures' : 'Km parcourus'}</span><b>${nf(m.km)} ${u}</b></div><div class="row"><span>Pleins</span><b>${m.pleins}</b></div><div class="row"><span>Dernier relevé</span><b>${nf(v.compteur)} ${u}</b></div></div>`;
-    const docs = `<div class="c"><h3>Mon ${ch ? 'chariot' : 'camion'}</h3><div class="doc">${data.docs.map((d) => `<span>${esc(d.nom)}</span><span class="pill ${d.jours < 0 ? 'bad' : d.jours <= 30 ? 'warn' : 'ok'}">${d.jours < 0 ? 'échue' : d.jours + ' j'}</span>`).join('')}<span>Prochaine vidange</span><span class="pill ${vd.etat}">${nf(vd.prochaine)} ${u}</span></div></div>`;
+    const docs = `<div class="c"><h3>Mon ${ch ? 'chariot' : 'camion'}</h3><div class="doc">${data.docs.map((d) => `<span>${esc(d.nom)}</span><span class="pill ${d.etat === 'avalider' ? 'info' : d.jours < 0 ? 'bad' : d.jours <= 30 ? 'warn' : 'ok'}">${d.etat === 'avalider' ? 'à valider' : d.jours < 0 ? 'échue' : d.jours + ' j'}</span>`).join('')}<span>Prochaine vidange</span><span class="pill ${vd.etat}">${nf(vd.prochaine)} ${u}</span></div></div>`;
     const h = data.hist.filter((x) => x.conso != null), mx = Math.max(v.objectif, ...h.map((x) => x.conso)) * 1.15;
     const graph = ch || !h.length ? '' : `<div class="c"><h3>Mes L/100 km sur 6 mois</h3><div class="chart"><i class="obj" style="bottom:${v.objectif / mx * 92}px"></i>${data.hist.map((x) => `<div>${x.conso == null ? '' : `<b style="font-size:11px;color:var(--ink)">${nf(x.conso, 1)}</b><span style="height:${x.conso / mx * 92}px;${x.conso > v.objectif ? 'background:var(--warn)' : ''}"></span>`}${MOIS[+x.mois.slice(5, 7) - 1]}</div>`).join('')}</div><div class="mut">Ligne rouge : objectif</div></div>`;
-    cadre('a', photo + vid + sc + carte + budget + conso + act + docs + graph);
+    cadre('a', prof + photo + vid + sc + carte + budget + conso + act + docs + graph);
+    const lien = document.getElementById('vers-docs'); if (lien) lien.onclick = () => documents();
   }
 
   /* ---------- Nouveau plein ---------- */
@@ -141,6 +143,65 @@
     const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
     return c.toDataURL('image/jpeg', 0.75).split(',')[1];
+  }
+
+  /* ---------- Documents : visite, assurance, vignette, permis ---------- */
+  /** Bandeau : ce qui reste à envoyer, ou profil complet. */
+  function profil() {
+    const r = data.reste || [];
+    return r.length ? `<div class="alert warn" id="vers-docs" style="cursor:pointer">📄 Il te reste à envoyer : ${r.map((n) => esc(n.toLowerCase())).join(', ')}. Touche ici.</div>`
+      : '<div class="alert ok">✓ Ton profil est complet.</div>';
+  }
+  const ETAT = { ok: ['À jour', 'ok'], bientot: ['', 'warn'], echu: ['Échu', 'bad'], manquant: ['Manquant', 'bad'], avalider: ['À valider', 'info'] };
+  const CATS = ['B', 'C', 'C+E', 'D', 'Autre'];
+  let docs = null, envoi = null;
+  async function documents(msg = '') {
+    try { docs = (await attendre('Chargement…', () => api('documents'))).docs; } catch (e) { return cadre('d', `<div class="c">${esc(e.message)}</div>`); }
+    data.reste = docs.filter((d) => d.etat === 'manquant' || d.etat === 'echu').map((d) => d.nom);
+    listeDocs(msg);
+  }
+  function listeDocs(msg = '') {
+    envoi = null;
+    cadre('d', profil() + (msg ? `<div class="alert ok">${esc(msg)}</div>` : '') + docs.map((d) => {
+      const [t, cl] = ETAT[d.etat], sous = d.etat === 'manquant' ? 'Pas encore envoyé' : d.etat === 'avalider' ? `Date envoyée : ${fd(d.date)} · en attente de l'administrateur` : `Valable jusqu'au ${fd(d.date)}`;
+      const btn = d.modifiable ? `<button class="btn ${d.etat === 'avalider' ? 'lite' : d.etat === 'manquant' ? '' : 'sec'}" data-env="${d.k}">${d.etat === 'manquant' ? 'Envoyer' : d.etat === 'avalider' ? 'Modifier mon envoi' : 'Envoyer le nouveau document'}</button>` : '<div class="mut" style="margin-top:6px">🔒 Validé par l\'administrateur : non modifiable</div>';
+      return `<div class="c"><div class="row"><b>${esc(d.nom)}</b><span class="pill ${cl}">${t || 'Expire dans ' + d.jours + ' j'}</span></div><div class="mut">${sous}${d.categories ? ' · catégorie(s) ' + esc(d.categories) : ''}</div>${d.refus ? `<div class="alert bad" style="margin:8px 0 0">Refusé : ${esc(d.refus)}</div>` : ''}${btn}</div>`;
+    }).join('') + '<p class="mut">Chaque envoi part par e-mail à l\'administrateur, avec une copie pour toi.</p>');
+    A.querySelectorAll('[data-env]').forEach((b) => b.onclick = () => { const d = docs.find((x) => x.k === b.dataset.env); envoi = { d, photo: null, photo2: null, date: '', ia: null, cats: d.categories ? d.categories.split(', ') : [] }; formDoc(); });
+  }
+  function formDoc(msg = '') {
+    const e = envoi, d = e.d, perm = d.k === 'permis';
+    const shot = (k, l, s) => `<label class="shot ${e[k] ? 'done' : ''}">${e[k] ? `<img src="data:image/jpeg;base64,${e[k]}" alt="">` : '<span style="font-size:28px">📷</span>'}<span><b>${l}</b><br><span class="mut">${e[k] ? 'Touche pour reprendre' : s}</span></span><input type="file" accept="image/*" capture="environment" data-ph="${k}"></label>`;
+    cadre('d', `<button class="btn lite" id="ret" style="margin:0 0 10px">‹ Documents</button><div class="c"><h3>${esc(d.nom)}</h3>
+      ${shot('photo', perm ? 'Photo du recto' : 'Photo du document', 'Document à plat, bien lisible')}${perm ? shot('photo2', 'Photo du verso (facultatif)', 'Les catégories sont souvent au verso') : ''}
+      <button class="btn sec" id="lire" ${e.photo ? '' : 'disabled'} style="margin:0 0 10px">Lire la date automatiquement</button>
+      <div class="f"><label style="grid-column:1/-1">${perm ? 'Date d\'expiration' : d.k === 'visite' ? 'Date de la prochaine visite' : 'Fin de validité'}<input type="date" id="dd" class="${e.ia && e.ia.date ? 'ia' : ''}" value="${esc(e.date)}"></label></div>
+      ${e.ia && e.ia.date ? '<div class="mut" style="color:var(--sec);margin-top:4px">Date lue sur la photo : vérifie-la.</div>' : ''}
+      ${perm ? `<div class="mut" style="margin:10px 0 4px">Catégorie(s)</div><div class="cats">${CATS.map((c) => `<label><input type="checkbox" value="${c}" ${e.cats.includes(c) ? 'checked' : ''}> ${c}</label>`).join('')}</div>` : ''}
+      <div class="err">${esc(msg)}</div><button class="btn" id="envd">Envoyer</button></div>
+      <p class="mut">La date sert tout de suite aux rappels. Elle reste « à valider » jusqu'à la décision de l'administrateur.</p>`);
+    const garder = () => { e.date = document.getElementById('dd').value; e.cats = [...A.querySelectorAll('.cats input:checked')].map((i) => i.value); };
+    document.getElementById('ret').onclick = () => listeDocs();
+    A.querySelectorAll('[data-ph]').forEach((i) => i.onchange = async () => { garder(); if (i.files[0]) { e[i.dataset.ph] = await compresser(i.files[0]); formDoc(); } });
+    document.getElementById('lire').onclick = async () => {
+      garder();
+      try {
+        const r = await attendre('Lecture du document…', () => api('lireDocument', { k: d.k, photo: e.photo, photo2: e.photo2 }));
+        e.ia = r.lu; if (r.lu.date) e.date = r.lu.date; if (perm && r.lu.categories) e.cats = r.lu.categories.filter((c) => CATS.includes(c));
+        formDoc(r.lu.date ? '' : 'Date non lue : saisis-la à la main.');
+      } catch (er) { formDoc(er.message); }
+    };
+    document.getElementById('envd').onclick = async () => {
+      garder();
+      if (!e.photo) return formDoc('La photo est obligatoire.');
+      if (!e.date) return formDoc('Indique la date.');
+      if (perm && !e.cats.length) return formDoc('Coche au moins une catégorie.');
+      try {
+        const r = await attendre('Envoi…', () => api('envoyerDocument', { k: d.k, date: e.date, categories: e.cats, photo: e.photo, photo2: e.photo2, ia: e.ia }));
+        docs = r.docs; data.reste = docs.filter((x) => x.etat === 'manquant' || x.etat === 'echu').map((x) => x.nom);
+        listeDocs(d.nom + ' envoyé. L\'administrateur va le vérifier.');
+      } catch (er) { formDoc(er.message); }
+    };
   }
 
   /* ---------- Historique ---------- */

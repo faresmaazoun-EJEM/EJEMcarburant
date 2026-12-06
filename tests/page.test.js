@@ -13,10 +13,18 @@ const ACCUEIL = {
   chauffeur: { prenom: 'Nidhal' },
   vehicule: { nom: 'Iveco Daily 35C15', immat: '4212 TU 240', type: 'camion', unite: 'km', age: 3, compteur: 116119, carte: '0602', solde: 1226.016, solde_date: '2026-12-05', objectif: 14.5, budget: 1500, photo: null },
   vidange: { prochaine: 116919, reste: 800, etat: 'warn' },
-  docs: [{ nom: 'Assurance', jours: 23 }],
+  docs: [{ nom: 'Assurance', jours: 23, etat: 'bientot' }],
+  reste: ['Vignette', 'Permis de conduire'],
   mois: { mois: '2026-12', depense: 412, litres: 230, km: 1884, conso: 12.4, pleins: 6, score: 82, scorePrec: 78 },
   hist: ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'].map((m, i) => ({ mois: m, conso: [13.1, 12.8, 13.4, 12.6, 12.9, 12.4][i] }))
 };
+
+const DOCS = [
+  { k: 'visite', nom: 'Visite technique', date: '2027-03-15', jours: 99, etat: 'ok', modifiable: false, categories: '', refus: '' },
+  { k: 'assurance', nom: 'Assurance', date: '2026-12-28', jours: 23, etat: 'bientot', modifiable: true, categories: '', refus: '' },
+  { k: 'vignette', nom: 'Vignette', date: '', jours: null, etat: 'manquant', modifiable: true, categories: '', refus: '' },
+  { k: 'permis', nom: 'Permis de conduire', date: '', jours: null, etat: 'manquant', modifiable: true, categories: '', refus: 'Photo floue' }
+];
 
 test('connexion, accueil, plein lu par l\'IA, envoi, historique, sur téléphone', async () => {
   const srv = http.createServer((q, r) => {
@@ -36,6 +44,9 @@ test('connexion, accueil, plein lu par l\'IA, envoi, historique, sur téléphone
       accueil: { ok: true, ...ACCUEIL },
       lire: { ok: true, lu: { date: '2026-12-04', station: 'Total Radès', litres: 61.2, prix: 2.205, montant: 134.946, carte: '0602', solde: 1091.07, compteur: 116581 } },
       enregistrer: { ok: true, statut: 'Validé', alertes: [] },
+      documents: { ok: true, docs: DOCS },
+      lireDocument: { ok: true, lu: { date: '2029-06-30', categories: ['B'] } },
+      envoyerDocument: { ok: true, docs: DOCS.map((d) => d.k === q.k ? { ...d, etat: 'avalider', date: q.date, modifiable: true, categories: (q.categories || []).join(', ') } : d) },
       historique: { ok: true, mois: q.mois || '2026-12', verrouille: q.mois === '2026-11', unite: 'km', resume: [{ mois: '2026-12', pleins: 1, litres: 61.2, km: 462, conso: 13.2, montant: 134.946, verrouille: false }, { mois: '2026-11', pleins: 9, litres: 233.56, km: 1884, conso: 12.4, montant: 515, verrouille: true }], operations: [{ date: '2026-12-04', type: 'Carburant', litres: 61.2, montant: 134.946, compteur: 116581, statut: 'Validé', motif: '' }] }
     }[q.action];
     r.fulfill({ contentType: 'application/json', body: JSON.stringify(rep) });
@@ -79,6 +90,28 @@ test('connexion, accueil, plein lu par l\'IA, envoi, historique, sur téléphone
     await p.waitForFunction(() => document.body.innerText.includes('🔒 Opérations de nov. 2026'));
     assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 390, 'pas de défilement horizontal');
     await p.screenshot({ path: path.join(__dirname, 'page-historique.png') });
+
+    // Documents : bandeau, liste, verrou, envoi du permis avec lecture de la date
+    await p.click('[data-t="a"]');
+    await p.waitForSelector('text=Il te reste à envoyer : vignette, permis de conduire');
+    await p.click('#vers-docs');
+    await p.waitForSelector('text=Refusé : Photo floue');
+    assert.ok(await p.isVisible('text=Validé par l\'administrateur : non modifiable'));
+    assert.ok(await p.isVisible('text=Expire dans 23 j'));
+    await p.click('[data-env="permis"]');
+    await p.click('#envd'); await p.waitForSelector('text=La photo est obligatoire');
+    await p.setInputFiles('[data-ph="photo"]', { name: 'p.png', mimeType: 'image/png', buffer: photoPng });
+    await p.waitForSelector('.shot.done');
+    await p.click('#lire'); await p.waitForSelector('text=Date lue sur la photo');
+    assert.equal(await p.inputValue('#dd'), '2029-06-30');
+    assert.ok(await p.isChecked('.cats input[value="B"]'));
+    await p.check('.cats input[value="C"]');
+    await p.click('#envd'); await p.waitForSelector('text=Permis de conduire envoyé');
+    const ed = appels.find((a) => a.action === 'envoyerDocument');
+    assert.deepEqual([ed.k, ed.date, ed.categories, !!ed.photo, ed.ia.date], ['permis', '2029-06-30', ['B', 'C'], true, '2029-06-30']);
+    assert.ok(await p.isVisible('text=Il te reste à envoyer : vignette.'));
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 390, 'pas de défilement horizontal (documents)');
+    await p.screenshot({ path: path.join(__dirname, 'page-documents.png') });
 
     await p.click('#out');
     await p.waitForSelector('#mail');
