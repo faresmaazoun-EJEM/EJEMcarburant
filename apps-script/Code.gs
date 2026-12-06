@@ -10,7 +10,7 @@ var ONGLETS = {
   Vehicules: ['id', 'nom', 'immat', 'type', 'unite', 'chauffeur_email', 'carburant', 'annee_modele', 'date_immat', 'vin',
     'compteur', 'reservoir', 'objectif', 'carte', 'ancien_carte', 'solde_desire', 'solde', 'solde_date',
     'vid_intervalle', 'vid_compteur', 'vid_date', 'huile', 'doc_visite', 'doc_assurance', 'assureur', 'doc_vignette',
-    'photo_id', 'odoo_id', 'statut', 'retrait_motif'],
+    'photo_id', 'odoo_id', 'statut', 'retrait_motif', 'vid_prochaine', 'vid_facture'],
   Chauffeurs: ['email', 'prenom', 'nom', 'tel', 'vehicule_id', 'pin_hash', 'sel', 'statut', 'echecs', 'bloque_jusqua',
     'permis_cat', 'permis_exp', 'remarque', 'pin'],
   Pleins: ['id', 'envoye_le', 'date', 'mois', 'vehicule_id', 'chauffeur_email', 'type', 'station', 'litres', 'prix',

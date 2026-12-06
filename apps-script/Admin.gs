@@ -6,7 +6,7 @@
 
 var DOMAINE_ADMIN = '@ejem.tn';
 var CHAMPS_VEHICULE = ['nom', 'immat', 'type', 'unite', 'chauffeur_email', 'carburant', 'annee_modele', 'date_immat', 'vin', 'reservoir', 'objectif',
-  'carte', 'ancien_carte', 'solde_desire', 'vid_intervalle', 'vid_compteur', 'vid_date', 'huile', 'doc_visite', 'doc_assurance', 'assureur', 'doc_vignette', 'odoo_id'];
+  'compteur', 'vid_prochaine', 'carte', 'ancien_carte', 'solde_desire', 'vid_intervalle', 'vid_compteur', 'vid_date', 'huile', 'doc_visite', 'doc_assurance', 'assureur', 'doc_vignette', 'odoo_id'];
 var CHAMPS_CHAUFFEUR = ['email', 'prenom', 'nom', 'tel', 'vehicule_id', 'permis_cat', 'permis_exp', 'remarque'];
 var PARAMS_MODIFIABLES = ['email_notif', 'ia_modele', 'commerciale_total', 'commerciale_total_email', 'odoo_url', 'odoo_db', 'odoo_type_carburant'];
 
@@ -100,11 +100,23 @@ function adminPhotoVehicule(id, base64) {
 /** Vidange faite : nouveau compteur de référence, et le compteur du véhicule s'il est plus haut. */
 function adminVidange(id, compteur, date) {
   var qui = admin_(), v = trouver_('Vehicules', 'id', String(id));
-  if (!(+compteur > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Compteur et date obligatoires');
-  var maj = { vid_compteur: String(+compteur), vid_date: date };
+  if (!(+compteur > 0)) throw new Error('Compteur de la vidange obligatoire');
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Date invalide');
+  // La date est facultative (vidanges faites avant l'appli) ; une vidange efface la prochaine vidange forcée.
+  var maj = { vid_compteur: String(+compteur), vid_date: date || '', vid_prochaine: '' };
   if (+compteur > +v.compteur) maj.compteur = String(+compteur);
   majLigne_('Vehicules', 'id', String(id), maj);
   journal_(qui, 'vidange', id + ' à ' + compteur);
+}
+
+/** Facture de la dernière vidange (photo JPEG ou PDF), rangée dans le dossier des photos. */
+function adminFactureVidange(id, base64, mime) {
+  var qui = admin_();
+  if (['image/jpeg', 'application/pdf'].indexOf(mime) < 0) throw new Error('Facture en photo ou en PDF');
+  var f = DriveApp.getFolderById(params_().dossier_photos).createFile(Utilities.newBlob(Utilities.base64Decode(base64), mime,
+    'vidange_' + id + '_' + aujourdhui_() + (mime === 'application/pdf' ? '.pdf' : '.jpg')));
+  majLigne_('Vehicules', 'id', String(id), { vid_facture: f.getId() });
+  journal_(qui, 'facture vidange', id);
 }
 
 /* ---------- Chauffeurs ---------- */

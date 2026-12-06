@@ -22,7 +22,8 @@ function ageVehicule(anneeModele, aujourdhui) { return +aujourdhui.slice(0, 4) -
 
 /** État de la vidange : reste avant la prochaine, et couleur (ok / warn / bad). */
 function etatVidange(v) {
-  var prochaine = (+v.vid_compteur) + (+v.vid_intervalle);
+  // Prochaine vidange forcée par l'admin, sinon dernière vidange + intervalle.
+  var prochaine = +v.vid_prochaine || (+v.vid_compteur) + (+v.vid_intervalle);
   var reste = prochaine - (+v.compteur);
   var seuil = v.unite === 'h' ? 25 : 1000;
   return { prochaine: prochaine, reste: reste, etat: reste < 0 ? 'bad' : reste <= seuil ? 'warn' : 'ok' };

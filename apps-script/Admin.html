@@ -103,6 +103,13 @@ async function photo(fichier) {
   return c.toDataURL('image/jpeg', 0.75).split(',')[1];
 }
 
+/** Facture : un PDF part tel quel, une photo est réduite en JPEG. */
+async function fichier64(fi) {
+  if (fi.type !== 'application/pdf') return { b64: await photo(fi), mime: 'image/jpeg' };
+  const u = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(fi); });
+  return { b64: u.split(',')[1], mime: 'application/pdf' };
+}
+
 /* ---------- Véhicules (écran 4) ---------- */
 function alertesV(v) {
   if (v.statut === 'Retiré') return '<span class="pill bad">Retiré</span>';
@@ -127,7 +134,7 @@ function vehicules() {
     ${f('Profil', `<select data-k="type"><option value="camion" ${v.type === 'camion' ? 'selected' : ''}>Camion (km)</option><option value="chariot" ${v.type === 'chariot' ? 'selected' : ''}>Chariot (heures)</option></select>`)}
     ${f('Année du modèle', inp('annee_modele', v.annee_modele, 'number'))}${f('Date d\'immatriculation', inp('date_immat', v.date_immat, 'date'))}
     ${f('Carburant', inp('carburant', v.carburant || 'Diesel'))}${f('N° de châssis (VIN)', inp('vin', v.vin))}
-    ${f('Id Odoo', inp('odoo_id', v.odoo_id, 'number'))}${v.id ? f('Compteur actuel', `<span class="ro">${nf(v.compteur)} ${v.unite}</span>`) : f('Compteur actuel', inp('compteur', '', 'number'))}
+    ${f('Id Odoo', inp('odoo_id', v.odoo_id, 'number'))}${f('Compteur actuel (' + v.unite + ')', inp('compteur', v.compteur, 'number'))}
    </div>
    <h3>Objectifs et carte Total</h3><div class="grp">
     ${f('Réservoir (L)', inp('reservoir', v.reservoir, 'number'))}${f(v.type === 'chariot' ? 'Objectif L/heure' : 'Objectif L/100 km', inp('objectif', v.objectif))}
@@ -140,9 +147,11 @@ function vehicules() {
    </div><div class="mut">Renouvelé = change la date et Enregistrer. Alertes par e-mail à J-30, J-7 et à l'échéance.</div>
    <h3>Vidange</h3><div class="grp">
     ${f('Intervalle (' + v.unite + ')', inp('vid_intervalle', v.vid_intervalle, 'number'))}${f('Huiles', inp('huile', v.huile))}
-    ${f('Dernière vidange (' + v.unite + ')', inp('vid_compteur', v.vid_compteur, 'number'))}${f('Date dernière vidange', inp('vid_date', v.vid_date, 'date'))}${v.id ? f('Prochaine', `<span class="pill ${v.vidange.etat}">${nf(v.vidange.prochaine)} ${v.unite} · reste ${nf(v.vidange.reste)}</span>`) : ''}
-   </div>
-   ${v.id ? `<div class="inl noprint" style="margin-top:8px"><span class="mut">Vidange faite :</span><input type="date" id="vd" value="${D.aujourdhui}"><input id="vc" placeholder="Compteur" style="width:120px"><button class="b s" id="vok">Enregistrer la vidange</button></div>` : ''}
+    ${f('Dernière vidange (' + v.unite + ')', inp('vid_compteur', v.vid_compteur, 'number'))}${f('Date dernière vidange (facultative)', inp('vid_date', v.vid_date, 'date'))}
+    ${f('Prochaine vidange forcée (' + v.unite + ', facultatif)', inp('vid_prochaine', v.vid_prochaine, 'number'))}${v.id ? f('Prochaine', `<span class="pill ${v.vidange.etat}">${nf(v.vidange.prochaine)} ${v.unite} · reste ${nf(v.vidange.reste)}</span>`) : ''}
+    ${v.id ? f('Facture dernière vidange', `${v.vid_facture ? `<a href="https://drive.google.com/file/d/${esc(v.vid_facture)}/view" target="_blank">Voir</a> · ` : ''}<label class="b s noprint" style="cursor:pointer">${v.vid_facture ? 'Remplacer' : 'Ajouter'} (photo ou PDF)<input type="file" accept="image/*,application/pdf" id="vf" hidden></label>`) : ''}
+   </div><div class="mut">Valeurs de départ : saisis le compteur de la dernière vidange (la date peut rester vide) puis Enregistrer. La prochaine vidange forcée remplace le calcul « dernière + intervalle » jusqu'à la vidange suivante.</div>
+   ${v.id ? `<div class="inl noprint" style="margin-top:8px"><span class="mut">Vidange faite :</span><input type="date" id="vd" value="${D.aujourdhui}"><input id="vc" placeholder="Compteur" style="width:120px"><label class="b" style="cursor:pointer">📎 Facture<input type="file" accept="image/*,application/pdf" id="vcf" hidden></label><button class="b s" id="vok">Enregistrer la vidange</button></div>` : ''}
   </div>` : '<div class="card mut">Aucun véhicule. Clique sur Nouveau véhicule.</div>'}</div></div>`;
   document.querySelectorAll('[data-v]').forEach((b) => b.onclick = () => { sel.v = b.dataset.v; vehicules(); });
   $('nv').onclick = () => { sel.v = 'nouveau'; vehicules(); };
@@ -151,7 +160,12 @@ function vehicules() {
   if ($('rm')) $('rm').onclick = async () => { if (!confirm('Retirer ' + v.nom + ' du parc ? Le chauffeur ne pourra plus saisir de plein dessus.')) return; await srv('adminStatutVehicule', v.id, true, $('motif').value); flash = 'Véhicule retiré. Son historique reste dans les rapports.'; await charger(); };
   if ($('back')) $('back').onclick = async () => { await srv('adminStatutVehicule', v.id, false, ''); await charger(); };
   if ($('ph')) $('ph').onchange = async (e) => { if (e.target.files[0]) { await srv('adminPhotoVehicule', v.id, await photo(e.target.files[0])); flash = 'Photo enregistrée.'; await charger(); } };
-  if ($('vok')) $('vok').onclick = async () => { await srv('adminVidange', v.id, num($('vc').value), $('vd').value); flash = 'Vidange enregistrée.'; await charger(); };
+  if ($('vok')) $('vok').onclick = async () => {
+    await srv('adminVidange', v.id, num($('vc').value), $('vd').value);
+    if ($('vcf').files[0]) { const x = await fichier64($('vcf').files[0]); await srv('adminFactureVidange', v.id, x.b64, x.mime); }
+    flash = 'Vidange enregistrée.'; await charger();
+  };
+  if ($('vf')) $('vf').onchange = async (e) => { if (e.target.files[0]) { const x = await fichier64(e.target.files[0]); await srv('adminFactureVidange', v.id, x.b64, x.mime); flash = 'Facture enregistrée.'; await charger(); } };
 }
 
 /* ---------- Chauffeurs (écran 5) ---------- */
@@ -240,7 +254,7 @@ async function historique() {
 }
 
 /* ---------- Tableau de bord (écran 7) ---------- */
-let per = null, ca = {}, scores = {};
+let per = null, ca = {}, scores = {}, recapV = '';
 function periodes() {
   const m = D.aujourdhui.slice(0, 7), p = moisMoins(m, 1);
   return [[p, nomMois(p), [p]], [m, nomMois(m) + ' (en cours)', [m]], ['3', '3 derniers mois', [moisMoins(m, 3), moisMoins(m, 2), p]], ['12', '12 derniers mois', Array.from({ length: 12 }, (_, i) => moisMoins(m, 12 - i))]];
@@ -258,7 +272,8 @@ function stats(v, liste) {
 async function tableau() {
   const P = periodes(); per = per || P[0][0];
   const [, libelle, liste] = P.find((p) => p[0] === per);
-  const V = D.vehicules.filter((v) => v.statut !== 'Retiré' || D.pleins.some((p) => String(p.vehicule_id) === String(v.id) && liste.includes(p.mois)));
+  const V = D.vehicules.filter((v) => (v.statut !== 'Retiré' || D.pleins.some((p) => String(p.vehicule_id) === String(v.id) && liste.includes(p.mois))) && (!recapV || String(v.id) === recapV));
+  const vr = recapV && V[0], ops = vr ? D.pleins.filter((p) => String(p.vehicule_id) === recapV && liste.includes(p.mois)).sort((a, b) => (a.date < b.date ? 1 : -1)) : [];
   const S = V.map((v) => ({ v, s: stats(v, liste) })), T = (k) => S.reduce((t, x) => t + (x.s[k] || 0), 0);
   const kmCam = S.filter((x) => x.v.unite === 'km').reduce((t, x) => t + x.s.km, 0), lCam = S.filter((x) => x.v.unite === 'km').reduce((t, x) => t + x.s.litres, 0);
   const tot = T('fuel') + T('autres'), cle = liste[0] + '_' + liste[liste.length - 1], c = ca[cle];
@@ -272,7 +287,7 @@ async function tableau() {
   const nv = D.pleins.filter((p) => p.statut === 'À vérifier').length; if (nv) al.push(['warn', nv + ' plein(s) à vérifier.']);
   const mois12 = Array.from({ length: 12 }, (_, i) => moisMoins(D.aujourdhui.slice(0, 7), 11 - i)), dep = mois12.map((m) => V.reduce((t, v) => t + stats(v, [m]).fuel, 0)), mx = Math.max(1, ...dep);
   const sc = scores[liste[liste.length - 1]];
-  $('page').innerHTML = `<div class="cp"><h1>Tableau de bord du parc</h1><select class="in noprint" id="per">${P.map((p) => `<option value="${p[0]}" ${p[0] === per ? 'selected' : ''}>${p[1]}</option>`).join('')}</select><button class="b p" onclick="window.print()">Générer le récap (PDF)</button></div>
+  $('page').innerHTML = `<div class="cp"><h1>${vr ? 'Récap ' + esc(vr.nom + ' · ' + vr.immat) : 'Tableau de bord du parc'}</h1><select class="in noprint" id="per">${P.map((p) => `<option value="${p[0]}" ${p[0] === per ? 'selected' : ''}>${p[1]}</option>`).join('')}</select><select class="in noprint" id="rv"><option value="">Tout le parc</option>${D.vehicules.map((v) => `<option value="${v.id}" ${String(v.id) === recapV ? 'selected' : ''}>${esc(v.nom + ' · ' + v.immat)}</option>`).join('')}</select><button class="b p" onclick="window.print()">Générer le récap (PDF)</button></div>
   <div class="wrap">${bandeau()}<h2 style="margin:0 0 10px">${esc(libelle)}</h2>
    <div class="kp">${[[nf(tot) + ' DT', 'Coût total TTC (carburant, autres achats, vidanges)'], [nf(T('fuel')) + ' DT', 'Carburant TTC · budget ' + nf(T('budget'))], [nf(T('litres')) + ' L', 'Litres'], [nf(kmCam) + ' km', 'Km parcourus (camions)'], [kmCam ? nf(lCam / kmCam * 100, 1) : '–', 'L/100 km moyen'], [T('tickets'), 'Tickets'],
      [c == null ? '–' : nf(c) + ' DT', c === undefined ? 'CA HT Odoo : chargement…' : c === null ? 'CA HT Odoo : non configuré' : 'CA HT facturé · Odoo'], [c ? nf(tot / 1.19 / c * 100, 2) + ' %' : '–', 'Coût du parc HT / CA']].map((k) => `<div><b>${k[0]}</b><small>${k[1]}</small></div>`).join('')}</div>
@@ -281,9 +296,11 @@ async function tableau() {
    <div class="card"><h2>Consommation et objectif</h2>${S.filter((x) => x.s.conso != null).map(({ v, s }) => { const m = Math.max(s.conso, v.objectif) * 1.2, cl = s.conso > v.objectif * 1.3 ? 'bad' : s.conso < v.objectif * 0.7 ? 'warn' : 'ok'; return `<div class="inl" style="margin:8px 0"><span style="width:160px">${esc(v.nom)}</span><span class="trk" style="flex:1"><span style="width:${s.conso / m * 100}%;background:var(--${cl})"></span><i style="left:${v.objectif / m * 100}%"></i></span><b style="width:60px;text-align:right">${nf(s.conso, 1)}</b></div>`; }).join('') || '<span class="mut">Pas encore assez de pleins.</span>'}<div class="mut">Trait noir : objectif.</div></div>
    <div class="card"><h2>Dépense carburant TTC, 12 derniers mois</h2><div class="bars">${dep.map((d, i) => `<div><b style="font-size:10px;color:var(--ink)">${d ? nf(d) : ''}</b><span style="height:${d / mx * 120}px"></span>${MOIS[+mois12[i].slice(5, 7) - 1].slice(0, 4)}</div>`).join('')}</div></div>
    <div class="card"><h2>Alertes</h2>${al.map((a) => `<div class="msg ${a[0]}" style="font-weight:500">${esc(a[1])}</div>`).join('') || '<span class="mut">Aucune alerte.</span>'}</div>
-   ${liste.length === 1 ? `<div class="card"><h2>Classement des chauffeurs · ${nomMois(liste[0])}</h2>${sc ? sc.slice().sort((a, b) => b.score - a.score).map((x, i) => { const v = vehiculeDe(x.id); return `<div class="inl" style="margin:6px 0"><b style="width:20px">${i + 1}</b><span style="flex:1">${esc((conducteur(v) || {}).prenom || '–')} <span class="mut">· ${esc(v.nom)}</span></span><span class="pill ${x.score >= 80 ? 'ok' : x.score >= 60 ? 'warn' : 'bad'}">${x.score} / 100</span></div>`; }).join('') : '<span class="mut">Chargement…</span>'}</div>` : ''}
+   ${vr ? `<div class="card"><h2>Opérations · ${esc((conducteur(vr) || {}).prenom || '')}</h2><div class="tw"><table><thead><tr><th>Date</th><th>Type</th><th>Station</th><th class="r">Litres</th><th class="r">Prix/L</th><th class="r">Montant</th><th class="r">Compteur</th><th>Statut</th></tr></thead><tbody>${ops.map((p) => `<tr><td>${fd(p.date)}</td><td>${esc(p.type)}</td><td>${esc(p.station || '')}</td><td class="r">${nf(p.litres, 2)}</td><td class="r">${nf(p.prix, 3)}</td><td class="r">${nf(p.montant, 3)}</td><td class="r">${nf(p.compteur)}</td><td>${esc(p.statut)}</td></tr>`).join('') || '<tr><td colspan="8" class="mut">Aucune opération sur la période.</td></tr>'}</tbody></table></div></div>` : ''}
+   ${liste.length === 1 && !vr ? `<div class="card"><h2>Classement des chauffeurs · ${nomMois(liste[0])}</h2>${sc ? sc.slice().sort((a, b) => b.score - a.score).map((x, i) => { const v = vehiculeDe(x.id); return `<div class="inl" style="margin:6px 0"><b style="width:20px">${i + 1}</b><span style="flex:1">${esc((conducteur(v) || {}).prenom || '–')} <span class="mut">· ${esc(v.nom)}</span></span><span class="pill ${x.score >= 80 ? 'ok' : x.score >= 60 ? 'warn' : 'bad'}">${x.score} / 100</span></div>`; }).join('') : '<span class="mut">Chargement…</span>'}</div>` : ''}
   </div>`;
   $('per').onchange = (e) => { per = e.target.value; tableau(); };
+  $('rv').onchange = (e) => { recapV = e.target.value; tableau(); };
   if (!(cle in ca)) google.script.run.withSuccessHandler((r) => { ca[cle] = r; if (onglet === 't') tableau(); }).adminCA(liste[0] + '-01', liste[liste.length - 1] + '-31');
   if (liste.length === 1 && !sc) google.script.run.withSuccessHandler((r) => { scores[liste[0]] = r; if (onglet === 't') tableau(); }).adminScores(liste[0]);
 }

@@ -117,3 +117,15 @@ test('clôture sans Odoo configuré : le reste se fait quand même', () => {
 });
 
 function vmAujourdhui(g, d) { require('vm').runInContext(`aujourdhui_ = function () { return '${d}'; }`, g); }
+
+test('vidange de départ sans date, prochaine forcée, facture', () => {
+  const { g, id } = parc();
+  g.adminEnregistrerVehicule({ id, nom: 'Iveco Daily 35C15', immat: '4212 TU 240', type: 'camion', vid_prochaine: '118000' });
+  assert.equal(g.adminDonnees().vehicules[0].vidange.prochaine, 118000);
+  g.adminVidange(id, 112000, '');
+  const v = g.trouver_('Vehicules', 'id', id);
+  assert.equal(v.vid_compteur, '112000'); assert.equal(v.vid_date, ''); assert.equal(v.vid_prochaine, '', 'une vidange efface la prochaine forcée');
+  assert.throws(() => g.adminFactureVidange(id, photo, 'text/html'), /photo ou en PDF/);
+  g.adminFactureVidange(id, photo, 'application/pdf');
+  assert.ok(g.trouver_('Vehicules', 'id', id).vid_facture);
+});

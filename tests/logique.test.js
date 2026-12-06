@@ -55,6 +55,8 @@ test('vidange : ok, à prévoir, dépassée', () => {
   assert.equal(L.etatVidange({ vid_compteur: 106919, vid_intervalle: 10000, compteur: 116119, unite: 'km' }).etat, 'warn');
   assert.equal(L.etatVidange({ vid_compteur: 214458, vid_intervalle: 10000, compteur: 224758, unite: 'km' }).etat, 'bad');
   assert.equal(L.etatVidange({ vid_compteur: 800, vid_intervalle: 250, compteur: 977, unite: 'h' }).etat, 'ok');
+  // prochaine vidange forcée par l'admin
+  assert.equal(L.etatVidange({ vid_compteur: 116119, vid_intervalle: 10000, vid_prochaine: 118000, compteur: 116119, unite: 'km' }).reste, 1881);
 });
 
 test('score sur 100 avec la pondération 50/25/15/10', () => {

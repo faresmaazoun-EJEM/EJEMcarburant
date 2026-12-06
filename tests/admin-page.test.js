@@ -53,6 +53,8 @@ test('admin : les 6 onglets, sur PC et téléphone, et les bons appels serveur',
     }
     if (largeur === 1280) {
       await p.click('[data-o="t"]'); await p.waitForSelector('text=82 / 100');
+      await p.selectOption('#rv', '3'); await p.waitForSelector('text=Récap Iveco Daily 35C15'); await p.waitForSelector('th:has-text("Prix/L")');
+      await p.selectOption('#rv', '');
       await p.click('[data-o="r"]'); await p.waitForSelector('text=Recharger quand même');
       await p.click('[data-f="3"]');
       await p.click('#go');
@@ -61,10 +63,13 @@ test('admin : les 6 onglets, sur PC et téléphone, et les bons appels serveur',
       assert.equal(cl[1][0], '2026-11');
       assert.deepEqual(cl[1][1].map((l) => [l.vehicule_id, l.montant, l.force]), [['3', 274, true], ['5', 183, false]]);
       await p.screenshot({ path: path.join(__dirname, 'admin-recharges.png'), fullPage: true });
-      await p.click('[data-o="v"]'); await p.fill('[data-k="reservoir"]', '95'); await p.fill('[data-k="vid_compteur"]', '110500'); await p.click('#save');
+      await p.click('[data-o="v"]'); await p.fill('[data-k="reservoir"]', '95'); await p.fill('[data-k="vid_compteur"]', '110500'); await p.fill('[data-k="vid_prochaine"]', '120000'); await p.click('#save');
       await p.waitForSelector('text=Véhicule enregistré');
       assert.equal(appels.find((a) => a[0] === 'adminEnregistrerVehicule')[1][0].reservoir, '95');
       assert.equal(appels.find((a) => a[0] === 'adminEnregistrerVehicule')[1][0].vid_compteur, '110500');
+      assert.equal(appels.find((a) => a[0] === 'adminEnregistrerVehicule')[1][0].vid_prochaine, '120000');
+      await p.fill('#vc', '116500'); await p.fill('#vd', ''); await p.click('#vok'); await p.waitForSelector('text=Vidange enregistrée');
+      assert.deepEqual(appels.find((a) => a[0] === 'adminVidange')[1], ['3', 116500, '']);
     }
     await p.close();
   }
