@@ -69,6 +69,8 @@ tr.blk td{background:#fbebeb99}
 <div class="nav"><b><img src="https://faresmaazoun-ejem.github.io/EJEMcarburant/logo.png" alt="">EJEM TooLs · Carburant</b><span id="tabs" style="display:contents"></span></div>
 <div id="page"><div class="wrap mut">Chargement…</div></div>
 <script>
+// HtmlService prend une barre suivie d'une étoile (ou deux barres) dans un gabarit pour un commentaire et coupe le code servi : ces suites sont construites ici.
+const IMG = 'image/' + '*', DRIVE = 'https:' + '/' + '/drive.google.com/file/d/';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nf = (x, d = 0) => x == null || x === '' || isNaN(x) ? '–' : Number(x).toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -129,7 +131,7 @@ function blocDoc(k, cle, date, champ) {
   const L = docsDe(k, cle), att = L.find((r) => r.statut === 'À valider');
   return `<div class="dr"><div><b>${DOCN[k]}</b><br>${pillDoc(date, att)}</div><div>
    <div class="inl"><span class="mut">Fin de validité</span>${inp(champ, date, 'date')}${L[0] ? `<button class="b" data-dv="${esc(L[0].id)}">Voir le document</button>` : ''}
-    <span class="noprint inl"><input type="file" accept="image/*,application/pdf" data-df="${k}" data-dc="${esc(cle)}" hidden id="df-${k}"><label class="b s" for="df-${k}" style="cursor:pointer">Envoyer un nouveau document</label></span></div>
+    <span class="noprint inl"><input type="file" accept="${IMG},application/pdf" data-df="${k}" data-dc="${esc(cle)}" hidden id="df-${k}"><label class="b s" for="df-${k}" style="cursor:pointer">Envoyer un nouveau document</label></span></div>
    ${L.length ? `<div class="mut" style="margin-top:4px">${L.slice(0, 4).map((r) => `${fd(r.envoye_le)} · ${esc(r.par === r.chauffeur_email ? 'chauffeur' : 'admin')} · fin ${fd(r.date_fin)}${r.categories ? ' · cat. ' + esc(r.categories) : ''} · ${esc(r.statut)}${r.motif ? ' (' + esc(r.motif) + ')' : ''}`).join('<br>')}</div>` : ''}
   </div></div>`;
 }
@@ -169,7 +171,7 @@ function vehicules() {
   <div class="wrap">${bandeau()}<div class="main"><div class="list">${V.map((x) => `<button class="vc ${x === v ? 'on' : ''} ${x.statut === 'Retiré' ? 'off' : ''}" data-v="${x.id}">${x.photo ? `<img class="ph" src="${x.photo}">` : `<span class="ph">${x.type === 'chariot' ? '🏗' : '🚚'}</span>`}<span><b>${esc(x.nom)}</b><br><span class="mut">${esc(x.immat)} · ${esc((conducteur(x) || {}).prenom || 'sans chauffeur')}${x.age != null ? ' · ' + x.age + ' an' + (x.age > 1 ? 's' : '') : ''}</span><span class="pills">${alertesV(x)}</span></span></button>`).join('')}</div>
   ${v ? `<div class="card">
    <div class="inl" style="justify-content:space-between"><div><h2 style="font-size:22px;margin:0">${esc(v.nom || 'Nouveau véhicule')}</h2><div class="mut">${esc(v.immat || '')}${v.age != null ? ' · ' + v.age + ' ans' : ''}</div></div>
-   ${v.id ? `<div class="inl noprint"><label class="b" style="cursor:pointer">📷 Photo<input type="file" accept="image/*" id="ph" hidden></label>${v.statut === 'Retiré' ? `<span class="pill bad">${esc(v.retrait_motif)}</span><button class="b s" id="back">Remettre dans le parc</button>` : `<select class="in" id="motif"><option>Vendu</option><option>Hors service</option><option>Restitué</option></select><button class="b ko" id="rm">Retirer du parc</button>`}</div>` : ''}</div>
+   ${v.id ? `<div class="inl noprint"><label class="b" style="cursor:pointer">📷 Photo<input type="file" accept="${IMG}" id="ph" hidden></label>${v.statut === 'Retiré' ? `<span class="pill bad">${esc(v.retrait_motif)}</span><button class="b s" id="back">Remettre dans le parc</button>` : `<select class="in" id="motif"><option>Vendu</option><option>Hors service</option><option>Restitué</option></select><button class="b ko" id="rm">Retirer du parc</button>`}</div>` : ''}</div>
    <h3>Identité</h3><div class="grp">
     ${f('Nom', inp('nom', v.nom))}${f('Immatriculation', inp('immat', v.immat))}
     ${f('Chauffeur', `<select data-k="chauffeur_email"><option value="">—</option>${D.chauffeurs.filter((c) => c.statut === 'Actif').map((c) => `<option value="${esc(c.email)}" ${c.email === v.chauffeur_email ? 'selected' : ''}>${esc(c.prenom + ' ' + c.nom)}</option>`).join('')}</select>`)}
@@ -190,9 +192,9 @@ function vehicules() {
     ${f('Intervalle (' + v.unite + ')', inp('vid_intervalle', v.vid_intervalle, 'number'))}${f('Huiles', inp('huile', v.huile))}
     ${f('Dernière vidange (' + v.unite + ')', inp('vid_compteur', v.vid_compteur, 'number'))}${f('Date dernière vidange', inp('vid_date', v.vid_date, 'date'))}
     ${v.id ? f('Prochaine', `<span class="pill ${v.vidange.etat}">${nf(v.vidange.prochaine)} ${v.unite} · reste ${nf(v.vidange.reste)}</span>`) : ''}
-    ${v.id ? f('Facture dernière vidange', `${v.vid_facture ? `<a href="https://drive.google.com/file/d/${esc(v.vid_facture)}/view" target="_blank">Voir</a> · ` : ''}<label class="b s noprint" style="cursor:pointer">${v.vid_facture ? 'Remplacer' : 'Ajouter'} (photo ou PDF)<input type="file" accept="image/*,application/pdf" id="vf" hidden></label>`) : ''}
+    ${v.id ? f('Facture dernière vidange', `${v.vid_facture ? `<a href="${DRIVE}${esc(v.vid_facture)}/view" target="_blank">Voir</a> · ` : ''}<label class="b s noprint" style="cursor:pointer">${v.vid_facture ? 'Remplacer' : 'Ajouter'} (photo ou PDF)<input type="file" accept="${IMG},application/pdf" id="vf" hidden></label>`) : ''}
    </div>
-   ${v.id ? `<div class="inl noprint" style="margin-top:8px"><span class="mut">Vidange faite :</span><input type="date" id="vd" value="${D.aujourdhui}"><input id="vc" placeholder="Compteur" style="width:120px"><label class="b" style="cursor:pointer">📎 Facture<input type="file" accept="image/*,application/pdf" id="vcf" hidden></label><button class="b s" id="vok">Enregistrer la vidange</button></div>` : ''}
+   ${v.id ? `<div class="inl noprint" style="margin-top:8px"><span class="mut">Vidange faite :</span><input type="date" id="vd" value="${D.aujourdhui}"><input id="vc" placeholder="Compteur" style="width:120px"><label class="b" style="cursor:pointer">📎 Facture<input type="file" accept="${IMG},application/pdf" id="vcf" hidden></label><button class="b s" id="vok">Enregistrer la vidange</button></div>` : ''}
   </div>` : '<div class="card mut">Aucun véhicule. Clique sur Nouveau véhicule.</div>'}</div></div>`;
   document.querySelectorAll('[data-v]').forEach((b) => b.onclick = () => { sel.v = b.dataset.v; vehicules(); });
   $('nv').onclick = () => { sel.v = 'nouveau'; vehicules(); };
