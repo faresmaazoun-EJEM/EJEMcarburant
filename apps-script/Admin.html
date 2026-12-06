@@ -83,7 +83,11 @@ function srv(f, ...args) {
 }
 function alerte(t, bon) { flash = (bon ? '' : '!') + t; rendre(); }
 function bandeau() { if (!flash) return ''; const b = flash[0] === '!', t = b ? flash.slice(1) : flash; flash = ''; return `<div class="msg ${b ? 'bad' : 'ok'}">${esc(t)}</div>`; }
-async function charger() { D = await srv('adminDonnees'); rendre(); }
+async function charger() {
+  D = await srv('adminDonnees');
+  // Une erreur d'affichage s'affiche au lieu de laisser « Chargement… » à l'écran.
+  try { rendre(); } catch (e) { $('page').innerHTML = `<div class="wrap"><div class="msg bad">Erreur d'affichage : ${esc(e.message)}</div></div>`; throw e; }
+}
 
 const ONGLETS = [['v', 'Véhicules'], ['c', 'Chauffeurs'], ['a', 'Pleins à vérifier'], ['h', 'Historique'], ['t', 'Tableau de bord'], ['r', 'Recharges du mois'], ['p', 'Paramètres']];
 function rendre() {
@@ -343,7 +347,7 @@ function parametres() {
   $('save').onclick = async () => { await srv('adminParametres', lirechamps()); flash = 'Paramètres enregistrés.'; await charger(); };
 }
 
-charger();
+charger().catch((e) => { if (!D) $('page').innerHTML = `<div class="wrap"><div class="msg bad">Chargement impossible : ${esc(e && e.message || String(e))}</div></div>`; });
 </script>
 </body>
 </html>
