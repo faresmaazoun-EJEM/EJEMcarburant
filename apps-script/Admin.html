@@ -342,6 +342,17 @@ function periodes() {
   const m = D.aujourdhui.slice(0, 7), p = moisMoins(m, 1);
   return [[p, nomMois(p), [p]], [m, nomMois(m) + ' (en cours)', [m]], ['3', '3 derniers mois', [moisMoins(m, 3), moisMoins(m, 2), p]], ['12', '12 derniers mois', Array.from({ length: 12 }, (_, i) => moisMoins(m, 12 - i))]];
 }
+/** Même calcul que consoPeriode (Logique.gs) : référence reculée jusqu'à 500 km (20 h) avant le dernier plein, trou de plus de 45 jours = pas de conso. */
+function consoPeriode(carb, mois, unite) {
+  const c = carb.filter((r) => r.compteur > 0).sort((a, b) => a.compteur - b.compteur), dans = c.filter((r) => mois.includes(r.mois));
+  if (!dans.length) return null;
+  const E = dans[dans.length - 1], P = dans[0], min = unite === 'h' ? 20 : 500, avant = c.filter((r) => r.compteur < P.compteur);
+  let i = avant.length - 1;
+  if (i < 0 || (Date.parse(P.date) - Date.parse(avant[i].date)) / 864e5 > 45) return null;
+  while (i > 0 && E.compteur - avant[i].compteur < min) i--;
+  const R = avant[i], dist = E.compteur - R.compteur, litres = c.filter((r) => r.compteur > R.compteur && r.compteur <= E.compteur).reduce((t, r) => t + r.litres, 0);
+  return dist > 0 ? (unite === 'h' ? litres / dist : litres / dist * 100) : null;
+}
 function stats(v, liste) {
   const P = D.pleins.filter((p) => String(p.vehicule_id) === String(v.id) && compte(p));
   const dans = P.filter((p) => liste.includes(p.mois)), carb = dans.filter((p) => p.type === 'Carburant');
@@ -350,7 +361,7 @@ function stats(v, liste) {
   const km = cpt.length && avant.length ? Math.max(...cpt) - Math.max(...avant) : 0;
   const litres = carb.reduce((t, p) => t + p.litres, 0), fuel = carb.reduce((t, p) => t + p.montant, 0);
   const autres = dans.filter((p) => p.type !== 'Carburant').reduce((t, p) => t + p.montant, 0);
-  return { km, litres, fuel, autres, tickets: carb.length, conso: km > 0 ? (v.unite === 'h' ? litres / km : litres / km * 100) : null, budget: num(v.solde_desire) * liste.length };
+  return { km, litres, fuel, autres, tickets: carb.length, conso: consoPeriode(P.filter((p) => p.type === 'Carburant'), liste, v.unite), budget: num(v.solde_desire) * liste.length };
 }
 async function tableau() {
   const P = periodes(); per = per || P[0][0];

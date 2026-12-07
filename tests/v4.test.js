@@ -148,3 +148,14 @@ test('Admin.html : pas de « /* » ni « // » dans un gabarit (HtmlService coup
   const gabarits = js.split('`').filter((_, i) => i % 2);
   gabarits.forEach((t) => { assert.ok(!t.includes('/*') && !t.includes('//'), t.slice(0, 80)); });
 });
+
+test('conso du mois : petit plein juste avant le mois et trou de saisie (cas du Doblo, déc. 2026)', () => {
+  const D = [['2026-04', '2026-04-01', 216308, 55.11], ['2026-10', '2026-10-28', 224859, 13.61], ['2026-11', '2026-11-06', 225132, 56.69],
+    ['2026-11', '2026-11-28', 226102, 15.87], ['2026-12', '2026-12-07', 226500, 55.33]].map(([mois, date, compteur, litres]) => ({ mois, date, compteur, litres }));
+  assert.equal(L.consoPeriode(D, ['2026-12'], 'km'), 5.2);   // et non 13,9 (55,33 L / 398 km)
+  assert.equal(L.consoPeriode(D, ['2026-10'], 'km'), null);  // 7 mois sans saisie avant : pas de conso (et non 0,2)
+  assert.equal(L.consoPeriode(D, ['2026-11'], 'km'), 5.8);
+  assert.equal(L.consoPeriode(D, ['2026-09'], 'km'), null);
+  const s = L.score(L.consoPeriode(D, ['2026-12'], 'km'), 6, 0, 122, 150, 0);
+  assert.equal(s, 100);
+});

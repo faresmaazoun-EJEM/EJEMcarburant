@@ -80,6 +80,27 @@ function consoGlissante(p, precs, unite) {
   return res;
 }
 
+/**
+ * Conso d'une période (un ou plusieurs mois) : du plein de référence R au dernier plein E de la période,
+ * litres = tout ce qui a été mis après R jusqu'à E. R = dernier plein avant la période, reculé tant que E − R < 500 km (20 h) :
+ * un petit plein juste avant la période ne fausse plus le mois. Null si pas de plein dans la période,
+ * pas de référence, ou trou de saisie de plus de 45 jours entre R et le premier plein de la période.
+ * carb : pleins carburant valides { mois, date, compteur, litres } (n'importe quel ordre).
+ */
+function consoPeriode(carb, mois, unite) {
+  var c = carb.filter(function (r) { return +r.compteur > 0; }).sort(function (a, b) { return (+a.compteur) - (+b.compteur); });
+  var dans = c.filter(function (r) { return mois.indexOf(r.mois) >= 0; });
+  if (!dans.length) return null;
+  var E = dans[dans.length - 1], P = dans[0], min = unite === 'h' ? 20 : 500;
+  var avant = c.filter(function (r) { return +r.compteur < +P.compteur; }), i = avant.length - 1;
+  if (i < 0 || jours(String(avant[i].date).slice(0, 10), String(P.date).slice(0, 10)) > 45) return null;
+  while (i > 0 && (+E.compteur) - (+avant[i].compteur) < min) i--;
+  var R = avant[i], dist = (+E.compteur) - (+R.compteur);
+  var litres = c.filter(function (r) { return +r.compteur > +R.compteur && +r.compteur <= +E.compteur; })
+    .reduce(function (t, r) { return t + (+r.litres || 0); }, 0);
+  return dist > 0 ? Math.round(litres / dist * (unite === 'h' ? 10 : 1000)) / 10 : null;
+}
+
 /** Plages de vraisemblance (bloquantes) : une saisie hors plage est refusée avant l'envoi. */
 var PLAGES = { prix: [1.5, 3.5], solde: [0, 5000], achat: [1, 5000], vidangeMin: 20, achatAlerte: 1500, km: 2000, h: 100 };
 
@@ -140,4 +161,4 @@ function etatDocument(date, enAttente, aujourdhui) {
 /** Recharge proposée = solde désiré − dernier solde lu, arrondie au dinar supérieur. */
 function rechargeProposee(soldeDesire, solde) { return Math.max(0, Math.ceil(soldeDesire - solde)); }
 
-if (typeof module !== 'undefined') module.exports = { moisDe: moisDe, moisVerrouille: moisVerrouille, jours: jours, ageVehicule: ageVehicule, etatVidange: etatVidange, controles: controles, score: score, etatDocument: etatDocument, rechargeProposee: rechargeProposee, consoGlissante: consoGlissante, plages: plages, PLAGES: PLAGES };
+if (typeof module !== 'undefined') module.exports = { moisDe: moisDe, moisVerrouille: moisVerrouille, jours: jours, ageVehicule: ageVehicule, etatVidange: etatVidange, controles: controles, score: score, etatDocument: etatDocument, rechargeProposee: rechargeProposee, consoGlissante: consoGlissante, consoPeriode: consoPeriode, plages: plages, PLAGES: PLAGES };

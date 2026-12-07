@@ -534,7 +534,7 @@ function statsMois_(pleins, mois) {
   var km = dans.length && avant.length ? Math.max.apply(null, dans) - Math.max.apply(null, avant) : 0;
   return {
     pleins: carb.length, litres: Math.round(litres * 100) / 100, montant: Math.round(montant * 1000) / 1000, km: km,
-    conso: km > 0 ? Math.round(litres / km * (pleins.length && pleins[0].unite === 'h' ? 10 : 1000)) / 10 : null,
+    conso: consoPeriode(pleins.filter(function (r) { return compte_(r) && r.type === 'Carburant'; }), [mois], pleins.length ? pleins[0].unite : 'km'),
     anomalies: duMois.filter(function (r) { return r.alertes; }).length,
     retards: duMois.filter(function (r) { return jours(fmt_(r.date), fmt_(r.envoye_le)) > 2; }).length
   };
