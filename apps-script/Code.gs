@@ -15,7 +15,7 @@ var ONGLETS = {
     'permis_cat', 'permis_exp', 'remarque', 'pin'],
   Pleins: ['id', 'envoye_le', 'date', 'mois', 'vehicule_id', 'chauffeur_email', 'type', 'station', 'litres', 'prix',
     'montant', 'carte', 'compteur', 'solde_lu', 'ia', 'corrige', 'statut', 'alertes', 'photo_ticket', 'photo_compteur',
-    'motif', 'envoye_odoo'],
+    'motif', 'envoye_odoo', 'effets', 'historique'],
   Recharges: ['date', 'mois', 'vehicule_id', 'carte', 'montant', 'ordre', 'force'],
   Documents: ['id', 'envoye_le', 'type', 'vehicule_id', 'chauffeur_email', 'par', 'date_fin', 'date_ia', 'date_prec', 'categories', 'cat_prec',
     'photo', 'photo2', 'mime', 'statut', 'motif', 'decide_par', 'decide_le'],
@@ -32,6 +32,10 @@ var PARAMS_DEFAUT = {
   commerciale_total_email: ''
 };
 var TYPES = ['Carburant', 'Autre', 'Vidange'];
+/** Statuts qui sortent une opération de tous les calculs (conso, dépense, score, compteur, solde). */
+var EXCLUS = ['Rejeté', 'Annulé'];
+function compte_(r) { return EXCLUS.indexOf(r.statut) < 0; }
+var CHAMPS_OP = ['date', 'type', 'station', 'litres', 'prix', 'montant', 'carte', 'compteur', 'solde_lu'];
 /** Documents envoyés par le chauffeur : les 3 du véhicule (le chariot n'a que l'assurance) et son permis. */
 var DOCS = [
   { k: 'visite', nom: 'Visite technique', champ: 'doc_visite', chariot: false },
@@ -73,6 +77,8 @@ function definirPin(email, pin) {
   if (!/^\d{4,6}$/.test(String(pin))) throw new Error('Le PIN doit faire 4 à 6 chiffres');
   var sel = Utilities.getUuid();
   majLigne_('Chauffeurs', 'email', norm_(email), { pin_hash: hash_(sel, pin), sel: sel, pin: String(pin), echecs: 0, bloque_jusqua: '' });
+  // Nouveau PIN : les téléphones déjà connectés (perdu, prêté) sont déconnectés.
+  fermerSessions_(norm_(email));
 }
 
 /* ---------- Point d'entrée de la page chauffeur ---------- */
@@ -81,8 +87,8 @@ function doPost(e) {
   var r;
   try {
     var q = JSON.parse(e.postData.contents);
-    var actions = { connexion: connexion_, accueil: accueil_, lire: lire_, enregistrer: enregistrer_, historique: historique_,
-      documents: documents_, lireDocument: lireDocument_, envoyerDocument: envoyerDocument_ };
+    var actions = { connexion: connexion_, accueil: accueil_, lire: lire_, controler: controler_, enregistrer: enregistrer_, modifier: modifier_,
+      annuler: annuler_, historique: historique_, documents: documents_, lireDocument: lireDocument_, envoyerDocument: envoyerDocument_ };
     if (!actions[q.action]) throw new Error('Action inconnue');
     r = actions[q.action](q);
     r.ok = true;
@@ -174,12 +180,26 @@ function lire_(q) {
   return { lu: r };
 }
 
-/** Lit les photos avec Gemini, ou Mistral en secours ; null si aucune clé ou en cas d'erreur. */
+/**
+ * Lit les photos avec Gemini ; s'il est surchargé (503, 429), un 2e essai 3 s après ; puis Mistral en secours.
+ * Renvoie null si aucun moteur n'a pu lire. Le moteur qui a lu est noté dans le Journal.
+ */
 function ia_(consigne, images) {
   var props = PropertiesService.getScriptProperties(), photos = images.filter(String);
-  return props.getProperty('GEMINI_KEY') ? lireGemini_(consigne, photos, props.getProperty('GEMINI_KEY'))
-    : props.getProperty('MISTRAL_KEY') ? lireMistral_(consigne, photos, props.getProperty('MISTRAL_KEY')) : null;
+  var g = props.getProperty('GEMINI_KEY'), m = props.getProperty('MISTRAL_KEY'), r = null;
+  if (g) {
+    r = essai_(function () { return lireGemini_(consigne, photos, g); });
+    if (!r && /^(503|429)$/.test(String(IA_CODE))) { Utilities.sleep(3000); r = essai_(function () { return lireGemini_(consigne, photos, g); }); }
+    if (r) { journal_('ia', 'lu par Gemini', ''); return r; }
+  }
+  if (m) {
+    r = essai_(function () { return lireMistral_(consigne, photos, m); });
+    if (r) { journal_('ia', 'lu par Mistral', g ? 'secours (Gemini : ' + IA_CODE + ')' : ''); return r; }
+  }
+  return null;
 }
+var IA_CODE = '';
+function essai_(f) { try { return f(); } catch (e) { IA_CODE = 'réponse illisible'; journal_('ia', 'réponse illisible', String(e.message || e).slice(0, 200)); return null; } }
 
 function lireGemini_(consigne, photos, cle) {
   var parts = [{ text: consigne }].concat(photos.map(function (b) { return { inline_data: { mime_type: 'image/jpeg', data: b } }; }));
@@ -187,7 +207,8 @@ function lireGemini_(consigne, photos, cle) {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-goog-api-key': cle },
     payload: JSON.stringify({ contents: [{ parts: parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } })
   });
-  if (rep.getResponseCode() !== 200) { journal_('ia', 'erreur Gemini', rep.getContentText().slice(0, 300)); return null; }
+  IA_CODE = rep.getResponseCode();
+  if (IA_CODE !== 200) { journal_('ia', 'erreur Gemini', rep.getContentText().slice(0, 300)); return null; }
   return JSON.parse(JSON.parse(rep.getContentText()).candidates[0].content.parts[0].text);
 }
 
@@ -197,33 +218,63 @@ function lireMistral_(consigne, photos, cle) {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + cle },
     payload: JSON.stringify({ model: 'mistral-small-latest', response_format: { type: 'json_object' }, temperature: 0, messages: [{ role: 'user', content: contenu }] })
   });
-  if (rep.getResponseCode() !== 200) { journal_('ia', 'erreur Mistral', rep.getContentText().slice(0, 300)); return null; }
+  IA_CODE = rep.getResponseCode();
+  if (IA_CODE !== 200) { journal_('ia', 'erreur Mistral', rep.getContentText().slice(0, 300)); return null; }
   return JSON.parse(JSON.parse(rep.getContentText()).choices[0].message.content);
 }
 
 /* ---------- Enregistrement d'un plein, d'un autre achat ou d'une vidange ---------- */
 
-function enregistrer_(q) {
-  var s = session_(q), v = s.v, auj = aujourdhui_(), x = q.valeurs || {};
-  // Contrôle des données reçues de la page (frontière de confiance)
-  if (TYPES.indexOf(q.type) < 0) throw new Error('Type inconnu');
+/** Chiffres envoyés par la page (frontière de confiance) → opération propre. */
+function valeursOp_(x, type) {
+  x = x || {};
+  if (TYPES.indexOf(type) < 0) throw new Error('Type inconnu');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(x.date || '')) throw new Error('Date invalide');
-  var p = {
-    type: q.type, date: x.date, station: String(x.station || '').slice(0, 80),
-    litres: num_(x.litres), prix: num_(x.prix), montant: num_(x.montant), carte: String(x.carte || '').replace(/\D/g, '').slice(-4),
-    compteur: num_(x.compteur), solde_lu: x.solde === '' || x.solde == null ? '' : num_(x.solde)
+  var solde = x.solde_lu !== undefined ? x.solde_lu : x.solde;
+  return {
+    type: type, date: x.date, station: String(x.station || '').slice(0, 80),
+    litres: type === 'Carburant' ? num_(x.litres) : 0, prix: type === 'Carburant' ? num_(x.prix) : 0, montant: num_(x.montant),
+    carte: String(x.carte || '').replace(/\D/g, '').slice(-4), compteur: num_(x.compteur),
+    solde_lu: solde === '' || solde == null ? '' : num_(solde)
   };
-  if (!(p.montant > 0)) throw new Error('Montant manquant');
-  if (!(p.compteur > 0)) throw new Error('Compteur manquant');
-  if (q.type === 'Carburant' && !(p.litres > 0)) throw new Error('Litres manquants');
+}
+function infoVehicule_(v) { return { reservoir: +v.reservoir, objectif: +v.objectif, carte: v.carte, compteur: +v.compteur, unite: v.unite }; }
+
+/**
+ * Plages, doublon et pleins précédents d'une opération du véhicule v (sauf l'opération sauf, en cas de modification).
+ * Bornes du compteur : pas en dessous du dernier relevé d'une date antérieure, pas plus de 2 000 km (100 h) au-dessus du dernier relevé.
+ */
+function verifierOp_(p, v, sauf) {
+  var ops = pleinsVehicule_(v.id).filter(function (r) { return compte_(r) && r.id !== sauf; });
+  var avant = ops.filter(function (r) { return r.date < p.date && +r.compteur > 0; }).map(function (r) { return +r.compteur; });
+  var tous = ops.filter(function (r) { return +r.compteur > 0; }).map(function (r) { return +r.compteur; });
+  var haut = tous.length ? Math.max.apply(null, tous) : +v.compteur;
+  var bornes = { compteurMin: avant.length ? Math.max.apply(null, avant) : null,
+    compteurMax: haut > 0 ? haut + (v.unite === 'h' ? PLAGES.h : PLAGES.km) : null };
+  var doublon = ops.filter(function (r) { return r.type === p.type && r.date === p.date && +r.compteur === p.compteur; })[0] || null;
+  return { problemes: plages(p, infoVehicule_(v), bornes), doublon: doublon,
+    precs: ops.filter(function (r) { return r.type === 'Carburant'; }) };
+}
+
+/** Contrôle avant envoi, sans photo : chiffres impossibles (avec correction proposée) et doublon. */
+function controler_(q) {
+  var s = session_(q), p = valeursOp_(q.valeurs, q.type), r = verifierOp_(p, s.v, q.id || null);
+  return { problemes: r.problemes, doublon: r.doublon ? { id: r.doublon.id, montant: +r.doublon.montant, statut: r.doublon.statut } : null };
+}
+
+function enregistrer_(q) {
+  var s = session_(q), v = s.v, auj = aujourdhui_(), p = valeursOp_(q.valeurs, q.type);
   if (!q.ticket || !q.compteurPhoto) throw new Error('Les deux photos sont obligatoires');
   var mois = moisDe(p.date);
   if (moisVerrouille(mois, auj, moisClos_())) throw new Error('Le mois ' + mois + ' est verrouillé : envoie ce ticket à l\'administrateur');
-
-  var pleins = pleinsVehicule_(v.id).filter(function (r) { return r.type === 'Carburant' && r.statut !== 'Rejeté'; });
-  var prec = pleins.length ? pleins.reduce(function (a, b) { return +b.compteur > +a.compteur ? b : a; }) : null;
-  var alertes = controles(p, { reservoir: +v.reservoir, objectif: +v.objectif, carte: v.carte, compteur: +v.compteur, unite: v.unite },
-    prec ? { compteur: +prec.compteur } : null, auj);
+  var ver = verifierOp_(p, v, null);
+  if (ver.problemes.length) throw new Error(ver.problemes.map(function (e) { return e.texte; }).join(' · '));
+  if (ver.doublon) {
+    if (q.remplace !== ver.doublon.id) throw new Error('DOUBLON');
+    changerOp_(ver.doublon, null, { statut: 'Annulé', motif: 'Remplacé par un nouvel envoi', qui: s.c.email, action: 'remplacé' });
+    v = trouver_('Vehicules', 'id', String(v.id)); ver = verifierOp_(p, v, null);
+  }
+  var alertes = controles(p, infoVehicule_(v), ver.precs, auj);
   var ia = q.ia || {};
   var corrige = ['litres', 'prix', 'montant', 'compteur'].some(function (k) { return ia[k] != null && +ia[k] !== p[k]; });
 
@@ -232,21 +283,151 @@ function enregistrer_(q) {
   var fTicket = dossier.createFile(Utilities.newBlob(Utilities.base64Decode(q.ticket), 'image/jpeg', nomBase + (q.type === 'Vidange' ? '_facture.jpg' : '_ticket.jpg')));
   var fCompteur = dossier.createFile(Utilities.newBlob(Utilities.base64Decode(q.compteurPhoto), 'image/jpeg', nomBase + '_compteur.jpg'));
   var statut = alertes.length ? 'À vérifier' : 'Validé';
+  var effets = appliquerEffets_(v, p);
 
   ajouter_('Pleins', {
     id: id, envoye_le: new Date().toISOString(), date: p.date, mois: mois, vehicule_id: v.id, chauffeur_email: s.c.email,
     type: p.type, station: p.station, litres: p.litres, prix: p.prix, montant: p.montant, carte: p.carte, compteur: p.compteur,
     solde_lu: p.solde_lu, ia: JSON.stringify(ia), corrige: corrige ? 'oui' : 'non', statut: statut, alertes: alertes.join(' | '),
-    photo_ticket: fTicket.getId(), photo_compteur: fCompteur.getId(), motif: '', envoye_odoo: ''
+    photo_ticket: fTicket.getId(), photo_compteur: fCompteur.getId(), motif: '', envoye_odoo: '', effets: JSON.stringify(effets), historique: ''
   });
-  var maj = {};
+  mailOperation_(s.c, v, p, statut, alertes, ia, [fTicket.getBlob(), fCompteur.getBlob()]);
+  return { statut: statut, alertes: alertes };
+}
+
+/** Opération du véhicule du chauffeur connecté, modifiable tant que son mois n'est pas verrouillé. */
+function opChauffeur_(s, id) {
+  var r = pleinsVehicule_(s.v.id).filter(function (x) { return x.id === String(id || ''); })[0];
+  if (!r) throw new Error('Opération introuvable');
+  if (r.statut === 'Annulé') throw new Error('Opération déjà annulée');
+  if (String(r.id).indexOf('odoo-') === 0) throw new Error('Opération reprise d\'Odoo : demande la correction à l\'administrateur');
+  if (moisVerrouille(r.mois, aujourdhui_(), moisClos_())) throw new Error('Le mois ' + r.mois + ' est verrouillé : demande la correction à l\'administrateur');
+  return r;
+}
+
+/** Le chauffeur corrige son ticket : nouveaux chiffres (et photos s'il les reprend), contrôles refaits, retour « À vérifier ». */
+function modifier_(q) {
+  var s = session_(q), r = opChauffeur_(s, q.id), p = valeursOp_(q.valeurs, q.type), auj = aujourdhui_();
+  if (moisVerrouille(moisDe(p.date), auj, moisClos_())) throw new Error('Le mois ' + moisDe(p.date) + ' est verrouillé');
+  var ver = verifierOp_(p, s.v, r.id);
+  if (ver.problemes.length) throw new Error(ver.problemes.map(function (e) { return e.texte; }).join(' · '));
+  if (ver.doublon) {
+    if (q.remplace !== ver.doublon.id) throw new Error('DOUBLON');
+    changerOp_(ver.doublon, null, { statut: 'Annulé', motif: 'Remplacé par une correction', qui: s.c.email, action: 'remplacé' });
+  }
+  var photos = {}, dossier = (q.ticket || q.compteurPhoto) ? sousDossier_(moisDe(p.date)) : null, base = moisDe(p.date) + '_' + s.v.immat.replace(/\s/g, '') + '_' + r.id + '_corrige';
+  if (q.ticket) photos.photo_ticket = dossier.createFile(Utilities.newBlob(Utilities.base64Decode(q.ticket), 'image/jpeg', base + '_ticket.jpg')).getId();
+  if (q.compteurPhoto) photos.photo_compteur = dossier.createFile(Utilities.newBlob(Utilities.base64Decode(q.compteurPhoto), 'image/jpeg', base + '_compteur.jpg')).getId();
+  var avant = opDe_(r), apres = changerOp_(r, p, { statut: 'À vérifier', motif: '', qui: s.c.email, action: 'modifié par le chauffeur', photos: photos });
+  var lignes = [['Date du ticket', apres.date]].concat(diffOp_(avant, p)).concat([['Alertes', apres.alertes || 'aucune'], ['Statut', 'À vérifier dans l\'admin']]);
+  mailAction_(s.c, s.v, 'Modification · ' + p.type + ' ' + p.montant.toFixed(3) + ' DT', lignes, photosOp_(apres), true);
+  return { statut: 'À vérifier', alertes: apres.alertes ? apres.alertes.split(' | ') : [] };
+}
+
+/** Le chauffeur annule son ticket : la ligne reste (barrée, « Annulé ») mais sort de tous les calculs. */
+function annuler_(q) {
+  var s = session_(q), r = opChauffeur_(s, q.id);
+  changerOp_(r, null, { statut: 'Annulé', motif: 'Annulé par le chauffeur', qui: s.c.email, action: 'annulé par le chauffeur' });
+  mailAction_(s.c, s.v, 'Annulation · ' + r.type + ' ' + (+r.montant).toFixed(3) + ' DT', [['Date du ticket', fmt_(r.date)], ['Montant', (+r.montant).toFixed(3) + ' DT'],
+    ['Compteur', r.compteur], ['Statut avant', r.statut], ['Effet', 'Retirée des calculs (conso, dépense, compteur, solde)']], photosOp_(r), true, '');
+  return { statut: 'Annulé' };
+}
+
+/* ---------- Changer une opération et défaire ses effets ---------- */
+
+function opDe_(r) {
+  var o = {}; CHAMPS_OP.forEach(function (k) { o[k] = k === 'date' ? fmt_(r[k]) : r[k]; });
+  ['litres', 'prix', 'montant', 'compteur'].forEach(function (k) { o[k] = +o[k] || 0; });
+  o.solde_lu = r.solde_lu === '' || r.solde_lu == null ? '' : +r.solde_lu;
+  return o;
+}
+function diffOp_(a, b) {
+  return CHAMPS_OP.filter(function (k) { return String(a[k]) !== String(b[k]); }).map(function (k) { return [k, String(a[k]) + ' → ' + String(b[k])]; });
+}
+function photosOp_(r) {
+  return [r.photo_ticket, r.photo_compteur].filter(String).map(function (id) { try { return DriveApp.getFileById(id).getBlob(); } catch (e) { return null; } }).filter(Boolean);
+}
+function pareil_(a, b) { a = a instanceof Date ? fmt_(a) : String(a == null ? '' : a); b = String(b == null ? '' : b); return a === b || (a !== '' && b !== '' && +a === +b); }
+
+/** Ce qu'une opération écrit sur la fiche véhicule ; renvoie { champ: [avant, après] } pour pouvoir le défaire. */
+function appliquerEffets_(v, p) {
+  var maj = {}, eff = {};
   if (p.compteur > +v.compteur) maj.compteur = p.compteur;
   if (p.solde_lu !== '') { maj.solde = p.solde_lu; maj.solde_date = p.date; }
   if (p.type === 'Vidange') { maj.vid_compteur = p.compteur; maj.vid_date = p.date; }
+  Object.keys(maj).forEach(function (k) { eff[k] = [v[k] instanceof Date ? fmt_(v[k]) : String(v[k] == null ? '' : v[k]), String(maj[k])]; maj[k] = String(maj[k]); });
   if (Object.keys(maj).length) majLigne_('Vehicules', 'id', String(v.id), maj);
+  return eff;
+}
 
-  mailOperation_(s.c, v, p, statut, alertes, ia, [fTicket.getBlob(), fCompteur.getBlob()]);
-  return { statut: statut, alertes: alertes };
+/**
+ * Défait ce qu'une opération avait écrit sur la fiche véhicule, si personne ne l'a changé depuis :
+ * on reprend la valeur d'une opération valide envoyée après elle, sinon la valeur d'avant l'envoi.
+ */
+function retirerEffets_(r) {
+  var eff; try { eff = JSON.parse(r.effets || '{}'); } catch (e) { eff = {}; }
+  if (!Object.keys(eff).length) return;
+  var v = trouver_('Vehicules', 'id', String(r.vehicule_id)), ops = pleinsVehicule_(r.vehicule_id), i = ops.map(function (o) { return o.id; }).indexOf(r.id);
+  var apres = ops.slice(i + 1).filter(compte_), autres = ops.filter(function (o, j) { return j !== i && compte_(o) && +o.compteur > 0; }), maj = {};
+  Object.keys(eff).forEach(function (k) {
+    if (!pareil_(v[k], eff[k][1])) return; // changé depuis (recharge, admin, autre ticket) : on n'y touche pas
+    var avant = eff[k][0];
+    // Compteur : le plus haut relevé des autres opérations valides (la valeur « avant » peut venir d'un ticket rejeté depuis).
+    if (k === 'compteur') maj[k] = autres.length ? String(Math.max.apply(null, autres.map(function (o) { return +o.compteur; }))) : avant;
+    else if (k === 'solde' || k === 'solde_date') {
+      var l = apres.filter(function (o) { return String(o.solde_lu) !== ''; }).pop();
+      maj[k] = l ? (k === 'solde' ? String(l.solde_lu) : fmt_(l.date)) : avant;
+    } else if (k === 'vid_compteur' || k === 'vid_date') {
+      var vd = apres.filter(function (o) { return o.type === 'Vidange'; }).pop();
+      maj[k] = vd ? (k === 'vid_compteur' ? String(vd.compteur) : fmt_(vd.date)) : avant;
+    } else maj[k] = avant;
+  });
+  if (Object.keys(maj).length) majLigne_('Vehicules', 'id', String(v.id), maj);
+}
+
+/**
+ * Change une opération (p = nouvelles valeurs) ou la sort des calculs (p = null : rejet, annulation) :
+ * effets sur la fiche véhicule défaits puis refaits, historique « avant → après » gardé, alertes des opérations suivantes recalculées.
+ * o : { statut, motif, qui, action, photos }. Renvoie la ligne mise à jour.
+ */
+function changerOp_(r, p, o) {
+  retirerEffets_(r);
+  var maj = { statut: o.statut, motif: o.motif || '' }, hist;
+  try { hist = JSON.parse(r.historique || '[]'); } catch (e) { hist = []; }
+  var trace = { le: new Date().toISOString(), par: o.qui, action: o.action };
+  if (o.motif) trace.motif = o.motif;
+  if (p) {
+    var v = trouver_('Vehicules', 'id', String(r.vehicule_id)), ver = verifierOp_(p, v, r.id);
+    var precs = ver.precs.filter(function (x) { return String(x.envoye_le) < String(r.envoye_le); });
+    maj.alertes = controles(p, infoVehicule_(v), precs, fmt_(r.envoye_le)).join(' | ');
+    trace.avant = {}; trace.apres = {};
+    diffOp_(opDe_(r), p).forEach(function (d) { trace.avant[d[0]] = String(opDe_(r)[d[0]]); trace.apres[d[0]] = String(p[d[0]]); });
+    CHAMPS_OP.forEach(function (k) { maj[k] = String(p[k]); });
+    maj.mois = moisDe(p.date);
+    maj.effets = JSON.stringify(appliquerEffets_(v, p));
+    Object.keys(o.photos || {}).forEach(function (k) { maj[k] = o.photos[k]; });
+  } else maj.effets = '';
+  hist.push(trace);
+  maj.historique = JSON.stringify(hist);
+  majLigne_('Pleins', 'id', r.id, maj);
+  recalculerAlertes_(r.vehicule_id, String(r.envoye_le), r.id);
+  return trouver_('Pleins', 'id', r.id);
+}
+
+/**
+ * Après une correction, un rejet ou une annulation : alertes des opérations envoyées ensuite refaites avec les bons pleins précédents.
+ * Une opération « À vérifier » qui n'a plus d'alerte (et que personne n'a modifiée) passe « Validé ».
+ */
+function recalculerAlertes_(vid, depuis, sauf) {
+  var v = trouver_('Vehicules', 'id', String(vid)), ops = pleinsVehicule_(vid), clos = moisClos_(), auj = aujourdhui_();
+  ops.forEach(function (r, i) {
+    if (r.id === sauf || !compte_(r) || String(r.envoye_le) < depuis || String(r.id).indexOf('odoo-') === 0 || moisVerrouille(r.mois, auj, clos)) return;
+    var precs = ops.slice(0, i).filter(function (x) { return compte_(x) && x.type === 'Carburant'; });
+    var al = controles(opDe_(r), infoVehicule_(v), precs, fmt_(r.envoye_le)).join(' | '), maj = {};
+    if (al !== String(r.alertes || '')) maj.alertes = al;
+    if (r.statut === 'À vérifier' && !al && !r.historique && !r.motif) maj.statut = 'Validé';
+    if (Object.keys(maj).length) majLigne_('Pleins', 'id', r.id, maj);
+  });
 }
 
 /* ---------- Documents du véhicule et permis ---------- */
@@ -331,7 +512,11 @@ function historique_(q) {
   }
   var ops = pleins.filter(function (r) { return r.mois === mois; })
     .sort(function (a, b) { return a.date < b.date ? 1 : -1; })
-    .map(function (r) { return { date: fmt_(r.date), type: r.type, station: r.station, litres: +r.litres, montant: +r.montant, compteur: +r.compteur, statut: r.statut, motif: r.motif }; });
+    .map(function (r) {
+      return { id: r.id, date: fmt_(r.date), type: r.type, station: r.station, litres: +r.litres, prix: +r.prix, montant: +r.montant, carte: r.carte,
+        compteur: +r.compteur, solde_lu: r.solde_lu === '' ? '' : +r.solde_lu, statut: r.statut, motif: r.motif, modifie: !!r.historique,
+        modifiable: r.statut !== 'Annulé' && String(r.id).indexOf('odoo-') !== 0 && !moisVerrouille(r.mois, auj, clos) };
+    });
   return { resume: resume, mois: mois, verrouille: moisVerrouille(mois, auj, clos), operations: ops, unite: s.v.unite };
 }
 
@@ -339,12 +524,12 @@ function historique_(q) {
 
 /** Chiffres d'un mois pour un véhicule (pleins rejetés exclus). */
 function statsMois_(pleins, mois) {
-  var duMois = pleins.filter(function (r) { return r.mois === mois && r.statut !== 'Rejeté'; });
+  var duMois = pleins.filter(function (r) { return r.mois === mois && compte_(r); });
   var carb = duMois.filter(function (r) { return r.type === 'Carburant'; });
   var litres = carb.reduce(function (t, r) { return t + (+r.litres); }, 0);
   var montant = carb.reduce(function (t, r) { return t + (+r.montant); }, 0);
   // shortcut: km = dernier compteur du mois − dernier compteur avant le mois ; suffit tant que les pleins sont saisis dans l'ordre.
-  var avant = pleins.filter(function (r) { return r.mois < mois && r.statut !== 'Rejeté'; }).map(function (r) { return +r.compteur; });
+  var avant = pleins.filter(function (r) { return r.mois < mois && compte_(r); }).map(function (r) { return +r.compteur; });
   var dans = duMois.map(function (r) { return +r.compteur; });
   var km = dans.length && avant.length ? Math.max.apply(null, dans) - Math.max.apply(null, avant) : 0;
   return {
@@ -388,6 +573,7 @@ function mailOperation_(c, v, p, statut, alertes, ia, pieces) {
 
 /** Déclencheur quotidien (7 h) : vidanges et documents qui arrivent à échéance, un seul e-mail par seuil. */
 function alertesQuotidiennes() {
+  nettoyerSessions_();
   var auj = aujourdhui_(), props = PropertiesService.getScriptProperties(), msgs = [], perso = {};
   var actifs = lire_onglet_('Chauffeurs').filter(function (c) { return c.statut === 'Actif'; });
   // Échéance d'un document : une ligne pour l'admin et une pour le chauffeur concerné (décision de Fares).
@@ -444,9 +630,29 @@ function lire_onglet_(nom) {
 function trouver_(nom, col, val) { return lire_onglet_(nom).filter(function (o) { return String(o[col]) === String(val); })[0]; }
 // appendRow ignore le format texte : « 14.5 » deviendrait le 14 mai. On écrit en texte, sous verrou pour ne pas écraser une ligne.
 function ajouter_(nom, o) {
-  var f = feuille_(nom), l = ONGLETS[nom].map(function (k) { return o[k] === undefined ? '' : String(o[k]); }), verrou = LockService.getScriptLock();
+  var f = feuille_(nom), verrou = LockService.getScriptLock();
   verrou.waitLock(20000);
-  try { f.getRange(f.getLastRow() + 1, 1, 1, l.length).setNumberFormat('@').setValues([l]); } finally { verrou.releaseLock(); }
+  try {
+    // On écrit selon l'en-tête réel de l'onglet ; une colonne ajoutée par une nouvelle version y est créée.
+    var t = (f.getDataRange().getValues()[0] || []).map(String);
+    if (!t.filter(String).length) t = [];
+    ONGLETS[nom].forEach(function (k) { if (t.indexOf(k) < 0) { t.push(k); f.getRange(1, t.length).setNumberFormat('@').setValue(k); } });
+    var l = t.map(function (k) { return o[k] === undefined ? '' : String(o[k]); });
+    f.getRange(f.getLastRow() + 1, 1, 1, l.length).setNumberFormat('@').setValues([l]);
+  } finally { verrou.releaseLock(); }
+}
+/** Ferme toutes les sessions d'un chauffeur (nouveau PIN). */
+function fermerSessions_(email) {
+  var f = feuille_('Sessions'), d = f.getDataRange().getValues(), t = d[0] || [], ie = t.indexOf('email'), ix = t.indexOf('expire');
+  for (var i = 1; i < d.length; i++) if (String(d[i][ie]) === email) f.getRange(i + 1, ix + 1).setNumberFormat('@').setValue(new Date(0).toISOString());
+}
+/** Chaque nuit : les sessions expirées sont effacées (l'onglet ne grossit plus). */
+function nettoyerSessions_() {
+  var f = feuille_('Sessions'), d = f.getDataRange().getValues(), t = d.shift() || [], ix = t.indexOf('expire'), n = new Date();
+  var garder = d.filter(function (l) { return l[ix] && new Date(l[ix]) > n; });
+  if (garder.length === d.length) return;
+  if (d.length) f.getRange(2, 1, d.length, t.length).clearContent();
+  if (garder.length) f.getRange(2, 1, garder.length, t.length).setNumberFormat('@').setValues(garder.map(function (l) { return l.map(String); }));
 }
 function majLigne_(nom, col, val, champs) {
   var f = feuille_(nom), d = f.getDataRange().getValues(), t = d[0], ic = t.indexOf(col);

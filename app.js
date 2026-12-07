@@ -103,18 +103,25 @@
     return F.filter(([k]) => t === 'Carburant' || ['date', 'montant', 'compteur', 'station'].includes(k))
       .map(([k, l, m]) => [k, k === 'compteur' && ch ? 'Compteur (heures)' : k === 'station' && t !== 'Carburant' ? 'Fournisseur' : l, m]);
   }
-  function formulaire(msg = '') {
+  /** Ce que le serveur comprendra (virgule ou point décimal, espaces ignorés), affiché sous chaque chiffre. */
+  const lu = (x) => { const n = parseFloat(String(x ?? '').replace(/\s/g, '').replace(',', '.')); return isNaN(n) ? '' : '= ' + n.toLocaleString('fr-FR', { maximumFractionDigits: 3 }); };
+  function formulaire(msg = '', pb = []) {
     const s = saisie, t = s.type, photo1 = t === 'Vidange' ? 'Photo de la facture' : 'Photo du ticket';
-    const shot = (k, l) => `<label class="shot ${s[k] ? 'done' : ''}">${s[k] ? `<img src="data:image/jpeg;base64,${s[k]}" alt="">` : '<span style="font-size:28px">📷</span>'}<span><b>${l}</b><br><span class="mut">${s[k] ? 'Touche pour reprendre' : 'Touche pour photographier'}</span></span><input type="file" accept="image/*" capture="environment" data-shot="${k}"></label>`;
-    cadre('p', `<div class="seg">${['Carburant', 'Autre', 'Vidange'].map((x) => `<button data-ty="${x}" class="${x === t ? 'on' : ''}">${x === 'Autre' ? 'Autre achat' : x}</button>`).join('')}</div>
+    const modif = s.id ? 'Touche pour remplacer (facultatif)' : 'Touche pour photographier';
+    const shot = (k, l) => `<label class="shot ${s[k] ? 'done' : ''}">${s[k] ? `<img src="data:image/jpeg;base64,${s[k]}" alt="">` : '<span style="font-size:28px">📷</span>'}<span><b>${l}</b><br><span class="mut">${s[k] ? 'Touche pour reprendre' : modif}</span></span><input type="file" accept="image/*" capture="environment" data-shot="${k}"></label>`;
+    const corr = pb.filter((e) => e.propose != null);
+    cadre('p', `${s.id ? '<div class="alert warn">Correction d\'un ticket déjà envoyé : il repassera « à vérifier ».</div>' : ''}<div class="seg">${['Carburant', 'Autre', 'Vidange'].map((x) => `<button data-ty="${x}" class="${x === t ? 'on' : ''}">${x === 'Autre' ? 'Autre achat' : x}</button>`).join('')}</div>
       ${shot('ticket', photo1)}${shot('compteur', 'Photo du compteur')}
       <button class="btn sec" id="lire" ${s.ticket ? '' : 'disabled'}>Lire les photos automatiquement</button>
-      <div class="c" style="margin-top:12px"><h3>${s.ia ? 'Lu par l\'IA : vérifie et corrige si besoin' : 'Chiffres du ticket'}</h3><div class="f">${champs().map(([k, l, m]) => `<label style="${k === 'date' || k === 'station' ? 'grid-column:1/-1' : ''}">${l}<input data-v="${k}" ${m === 'date' ? 'type="date"' : `inputmode="${m}"`} class="${s.ia && s.ia[k] != null ? 'ia' : ''}" value="${esc(s.valeurs[k] ?? '')}"></label>`).join('')}</div></div>
+      <div class="c" style="margin-top:12px"><h3>${s.ia ? 'Lu par l\'IA : vérifie et corrige si besoin' : 'Chiffres du ticket'}</h3><div class="f">${champs().map(([k, l, m]) => `<label style="${k === 'date' || k === 'station' ? 'grid-column:1/-1' : ''}">${l}<input data-v="${k}" ${m === 'date' ? 'type="date"' : `inputmode="${m}"`} class="${s.ia && s.ia[k] != null ? 'ia' : ''}" value="${esc(s.valeurs[k] ?? '')}">${m === 'decimal' || m === 'numeric' ? `<small data-n="${k}">${lu(s.valeurs[k])}</small>` : ''}</label>`).join('')}</div></div>
+      ${pb.map((e) => `<div class="alert bad">${esc(e.texte)}</div>`).join('')}${corr.length ? '<button class="btn sec" id="corr">Appliquer les corrections proposées</button>' : ''}
       <div class="err">${esc(msg)}</div>
-      <button class="btn" id="env">Envoyer</button>`);
+      <button class="btn" id="env">${s.id ? 'Enregistrer la correction' : 'Envoyer'}</button>${s.id ? '<button class="btn lite" id="abandon">Laisser le ticket tel quel</button>' : ''}`);
+    if (corr.length) document.getElementById('corr').onclick = () => { corr.forEach((e) => { s.valeurs[e.champ] = String(e.propose); }); formulaire(); };
+    if (s.id) document.getElementById('abandon').onclick = () => historique(s.mois);
     A.querySelectorAll('[data-ty]').forEach((b) => b.onclick = () => { s.type = b.dataset.ty; formulaire(); });
     A.querySelectorAll('[data-shot]').forEach((i) => i.onchange = async () => { if (i.files[0]) { s[i.dataset.shot] = await compresser(i.files[0]); formulaire(); } });
-    A.querySelectorAll('[data-v]').forEach((i) => i.oninput = () => { s.valeurs[i.dataset.v] = i.value; });
+    A.querySelectorAll('[data-v]').forEach((i) => i.oninput = () => { s.valeurs[i.dataset.v] = i.value; const n = A.querySelector(`[data-n="${i.dataset.v}"]`); if (n) n.textContent = lu(i.value); });
     document.getElementById('lire').onclick = async () => {
       try {
         const r = await attendre('Lecture des photos…', () => api('lire', { ticket: s.ticket, compteur: s.compteur }));
@@ -125,17 +132,27 @@
     };
     document.getElementById('env').onclick = envoyer;
   }
-  async function envoyer() {
+  /** Contrôle d'abord (chiffres impossibles, doublon), puis envoi ou correction. */
+  async function envoyer(remplace) {
     const s = saisie, manque = champs().filter(([k]) => !['station', 'carte', 'solde'].includes(k) && !String(s.valeurs[k] ?? '').trim()).map(([, l]) => l);
-    if (!s.ticket || !s.compteur) return formulaire('Les deux photos sont obligatoires.');
+    if (!s.id && (!s.ticket || !s.compteur)) return formulaire('Les deux photos sont obligatoires.');
     if (manque.length) return formulaire('À remplir : ' + manque.join(', '));
     try {
-      const r = await attendre('Envoi…', () => api('enregistrer', { type: s.type, valeurs: s.valeurs, ia: s.ia, ticket: s.ticket, compteurPhoto: s.compteur }));
-      cadre('p', `<div class="c" style="text-align:center;padding:24px"><div style="font-size:44px">${r.statut === 'Validé' ? '✅' : '🔎'}</div><h2 style="margin:6px 0">${r.statut === 'Validé' ? 'Enregistré' : 'Enregistré, à vérifier'}</h2>
+      if (typeof remplace !== 'string') {
+        const c = await attendre('Vérification…', () => api('controler', { type: s.type, valeurs: s.valeurs, id: s.id }));
+        if (c.problemes.length) return formulaire('Corrige les chiffres puis renvoie.', c.problemes);
+        if (c.doublon) {
+          if (!confirm(`Ce ticket a déjà été envoyé (${nf(c.doublon.montant, 3)} DT, ${c.doublon.statut}). Le remplacer par celui-ci ?`)) return formulaire('Ticket non envoyé : il existe déjà.');
+          remplace = c.doublon.id;
+        }
+      }
+      const q = { id: s.id, type: s.type, valeurs: s.valeurs, ia: s.ia, ticket: s.ticket, compteurPhoto: s.compteur, remplace: typeof remplace === 'string' ? remplace : undefined };
+      const r = await attendre('Envoi…', () => api(s.id ? 'modifier' : 'enregistrer', q));
+      cadre('p', `<div class="c" style="text-align:center;padding:24px"><div style="font-size:44px">${r.statut === 'Validé' ? '✅' : '🔎'}</div><h2 style="margin:6px 0">${s.id ? 'Correction enregistrée, à vérifier' : r.statut === 'Validé' ? 'Enregistré' : 'Enregistré, à vérifier'}</h2>
         ${r.alertes.length ? `<p class="mut">L'administrateur va regarder :</p>${r.alertes.map((a) => `<div class="alert warn" style="text-align:left">${esc(a)}</div>`).join('')}` : '<p class="mut">Tu reçois une copie par e-mail.</p>'}
         <button class="btn" id="ok">Retour au tableau de bord</button></div>`);
       document.getElementById('ok').onclick = () => accueil(true);
-    } catch (e) { formulaire(e.message); }
+    } catch (e) { formulaire(e.message === 'DOUBLON' ? 'Ce ticket existe déjà.' : e.message); }
   }
   /** Photo réduite à 1600 px en JPEG : envoi rapide même en 3G. */
   async function compresser(f) {
@@ -211,10 +228,24 @@
     try { r = await attendre('Chargement…', () => api('historique', { mois })); } catch (e) { return cadre('h', `<div class="c">${esc(e.message)}</div>`); }
     const u = r.unite === 'h' ? 'h' : 'km';
     const tab = h12 ? `<div class="c"><h3>12 derniers mois</h3><table><thead><tr><th>Mois</th><th class="r">Pleins</th><th class="r">Litres</th><th class="r">${u}</th><th class="r">Conso</th><th class="r">DT</th></tr></thead><tbody>${r.resume.map((x) => `<tr data-m="${x.mois}" class="${x.mois === r.mois ? 'sel' : ''}" style="cursor:pointer"><td>${x.verrouille ? '🔒 ' : ''}${nomMois(x.mois)}</td><td class="r">${x.pleins}</td><td class="r">${nf(x.litres)}</td><td class="r">${nf(x.km)}</td><td class="r">${nf(x.conso, 1)}</td><td class="r">${nf(x.montant)}</td></tr>`).join('')}</tbody></table><div class="mut" style="margin-top:6px">Touche un mois pour voir ses opérations. 🔒 = mois verrouillé (après le 2 du mois suivant).</div></div>` : '';
-    const ops = r.operations.length ? r.operations.map((o) => `<div class="c"><div class="row"><b>${fd(o.date)} · ${esc(o.type)}</b><span class="pill ${o.statut === 'Validé' ? 'ok' : o.statut === 'Rejeté' ? 'bad' : 'warn'}">${esc(o.statut)}</span></div><div class="row mut"><span>${o.type === 'Carburant' ? nf(o.litres, 2) + ' L · ' : ''}${nf(o.compteur)} ${u}</span><b style="color:var(--ink)">${nf(o.montant, 3)} DT</b></div>${o.motif ? `<div class="alert bad" style="margin:8px 0 0">${esc(o.motif)}</div>` : ''}</div>`).join('') : '<div class="c mut">Aucune opération ce mois.</div>';
+    const ops = r.operations.length ? r.operations.map((o, i) => { const an = o.statut === 'Annulé' || o.statut === 'Rejeté';
+      return `<div class="c${o.statut === 'Annulé' ? ' barre' : ''}"><div class="row"><b>${fd(o.date)} · ${esc(o.type)}</b><span class="pill ${o.statut === 'Validé' ? 'ok' : an ? 'bad' : 'warn'}">${esc(o.statut)}${o.modifie ? ' · modifié' : ''}</span></div><div class="row mut"><span>${o.type === 'Carburant' ? nf(o.litres, 2) + ' L · ' + nf(o.prix, 3) + ' DT/L · ' : ''}${nf(o.compteur)} ${u}</span><b style="color:var(--ink)">${nf(o.montant, 3)} DT</b></div>${o.motif ? `<div class="alert ${o.statut === 'Annulé' ? 'warn' : 'bad'}" style="margin:8px 0 0">${esc(o.motif)}</div>` : ''}
+        ${o.modifiable ? `<div class="row" style="gap:8px;margin-top:8px"><button class="btn lite" data-mod="${i}" style="margin:0">Modifier</button><button class="btn lite" data-ann="${i}" style="margin:0">Annuler le ticket</button></div>` : ''}</div>`; }).join('') : '<div class="c mut">Aucune opération ce mois.</div>';
     cadre('h', `<button class="btn lite" id="b12" style="margin:0 0 10px">${h12 ? 'Masquer les 12 derniers mois' : '12 derniers mois'}</button>${tab}<h3 style="margin:14px 4px 8px">${r.verrouille ? '🔒 ' : ''}Opérations de ${nomMois(r.mois)}</h3>${ops}`);
     document.getElementById('b12').onclick = () => { h12 = !h12; historique(r.mois); };
     A.querySelectorAll('[data-m]').forEach((t) => t.onclick = () => historique(t.dataset.m));
+    A.querySelectorAll('[data-mod]').forEach((b) => b.onclick = () => {
+      const o = r.operations[+b.dataset.mod], v = {};
+      ['date', 'station', 'litres', 'prix', 'montant', 'carte', 'compteur'].forEach((k) => { if (o[k] != null && o[k] !== '') v[k] = String(o[k]); });
+      if (o.solde_lu !== '' && o.solde_lu != null) v.solde = String(o.solde_lu);
+      saisie = { id: o.id, mois: r.mois, type: o.type, ticket: null, compteur: null, valeurs: v, ia: null };
+      formulaire();
+    });
+    A.querySelectorAll('[data-ann]').forEach((b) => b.onclick = async () => {
+      const o = r.operations[+b.dataset.ann];
+      if (!confirm(`Annuler le ticket du ${fd(o.date)} (${nf(o.montant, 3)} DT) ? Il restera visible, barré, et sortira de tous les calculs.`)) return;
+      try { await attendre('Annulation…', () => api('annuler', { id: o.id })); historique(r.mois); } catch (e) { alert(e.message); }
+    });
   }
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });

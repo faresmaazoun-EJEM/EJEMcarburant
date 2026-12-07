@@ -209,21 +209,57 @@ function adminStatutChauffeur(email, retirer) {
 
 /* ---------- Pleins à vérifier ---------- */
 
-/** decision : 'valider' | 'corriger' | 'rejeter'. Un rejet est envoyé par e-mail au chauffeur. */
+/**
+ * decision : 'valider' | 'corriger' | 'rejeter'.
+ * Rejet : l'opération sort des calculs et ses effets sur la fiche véhicule sont défaits ; le chauffeur est prévenu.
+ */
 function adminDecision(id, decision, valeurs, motif) {
-  var qui = admin_(), r = trouver_('Pleins', 'id', id);
-  if (!r) throw new Error('Plein introuvable');
-  if (moisVerrouille(fmt_(r.mois).slice(0, 7), aujourdhui_(), moisClos_())) throw new Error('Mois verrouillé');
+  var qui = admin_(), r = opAdmin_(id);
   if (decision !== 'valider' && !String(motif || '').trim()) throw new Error('Motif obligatoire');
-  var maj = { statut: decision === 'rejeter' ? 'Rejeté' : 'Validé', motif: String(motif || '').slice(0, 300) };
-  if (decision === 'corriger') ['litres', 'prix', 'montant', 'compteur'].forEach(function (k) { if (valeurs && valeurs[k] !== undefined) maj[k] = String(num_(valeurs[k])); });
-  majLigne_('Pleins', 'id', id, maj);
-  journal_(qui, 'plein ' + decision, id + ' ' + (motif || ''));
+  motif = String(motif || '').slice(0, 300);
+  if (decision === 'rejeter') changerOp_(r, null, { statut: 'Rejeté', motif: motif, qui: qui, action: 'rejeté' });
+  else if (decision === 'corriger') corrigerAdmin_(r, valeurs, motif, qui);
+  else majLigne_('Pleins', 'id', id, { statut: 'Validé', motif: motif });
+  journal_(qui, 'plein ' + decision, id + ' ' + motif);
   if (decision === 'rejeter') {
     var c = trouver_('Chauffeurs', 'email', r.chauffeur_email) || { email: r.chauffeur_email, prenom: '' };
     MailApp.sendEmail({ to: c.email, cc: params_().email_notif, name: 'EJEM Carburant', subject: '[Carburant] Ticket du ' + fmt_(r.date) + ' rejeté',
-      htmlBody: '<p>Bonjour ' + esc_(c.prenom) + ',</p><p>Ton ticket du ' + esc_(fmt_(r.date)) + ' (' + esc_(r.montant) + ' DT) a été rejeté.</p><p><b>Motif :</b> ' + esc_(motif) + '</p>' });
+      htmlBody: '<p>Bonjour ' + esc_(c.prenom) + ',</p><p>Ton ticket du ' + esc_(fmt_(r.date)) + ' (' + esc_(r.montant) + ' DT) a été rejeté et retiré des calculs.</p><p><b>Motif :</b> ' + esc_(motif) + '</p>' });
   }
+}
+
+/** Modifier n'importe quelle opération d'un mois ouvert (tous les champs, motif obligatoire) : elle passe « Validé ». */
+function adminModifierOperation(id, valeurs, motif) {
+  var qui = admin_(), r = opAdmin_(id);
+  if (!String(motif || '').trim()) throw new Error('Motif obligatoire');
+  corrigerAdmin_(r, valeurs, String(motif).slice(0, 300), qui);
+  journal_(qui, 'opération modifiée', id + ' ' + motif);
+}
+
+/** Annuler une opération : la ligne reste (barrée) mais sort de tous les calculs. */
+function adminAnnulerOperation(id, motif) {
+  var qui = admin_(), r = opAdmin_(id);
+  if (!String(motif || '').trim()) throw new Error('Motif obligatoire');
+  changerOp_(r, null, { statut: 'Annulé', motif: String(motif).slice(0, 300), qui: qui, action: 'annulé par l\'admin' });
+  journal_(qui, 'opération annulée', id + ' ' + motif);
+}
+
+function opAdmin_(id) {
+  var r = trouver_('Pleins', 'id', id);
+  if (!r) throw new Error('Opération introuvable');
+  if (r.statut === 'Annulé') throw new Error('Opération déjà annulée');
+  if (moisVerrouille(fmt_(r.mois).slice(0, 7), aujourdhui_(), moisClos_())) throw new Error('Mois verrouillé');
+  return r;
+}
+
+/** Valeurs de l'admin fusionnées avec l'opération, mêmes plages que pour le chauffeur, puis « Validé ». */
+function corrigerAdmin_(r, valeurs, motif, qui) {
+  var x = opDe_(r); Object.keys(valeurs || {}).forEach(function (k) { if (CHAMPS_OP.indexOf(k) >= 0) x[k] = valeurs[k]; });
+  var p = valeursOp_(x, x.type), mois = moisDe(p.date);
+  if (moisVerrouille(mois, aujourdhui_(), moisClos_())) throw new Error('Le mois ' + mois + ' est verrouillé');
+  var v = trouver_('Vehicules', 'id', String(r.vehicule_id)), ver = verifierOp_(p, v, r.id);
+  if (ver.problemes.length) throw new Error(ver.problemes.map(function (e) { return e.texte; }).join(' · '));
+  return changerOp_(r, p, { statut: 'Validé', motif: motif, qui: qui, action: 'corrigé par l\'admin' });
 }
 
 /** Score de chaque véhicule pour un mois (classement du tableau de bord ; pas de score pour le chariot). */
@@ -267,7 +303,7 @@ function adminPdf(html, titre) {
  */
 function controleCarte_(v, pleins, recharges) {
   // Les lignes du registre sont dans l'ordre d'envoi : on travaille sur leur position.
-  var duV = pleins.filter(function (r) { return String(r.vehicule_id) === String(v.id) && r.statut !== 'Rejeté'; });
+  var duV = pleins.filter(function (r) { return String(r.vehicule_id) === String(v.id) && compte_(r); });
   var lus = duV.map(function (r, i) { return r.solde_lu !== '' ? i : -1; }).filter(function (i) { return i >= 0; });
   if (lus.length < 2) return { attendu: null, ecart: 0, tickets: 0 };
   var ia = lus[lus.length - 2], ib = lus[lus.length - 1], a = duV[ia], b = duV[ib];

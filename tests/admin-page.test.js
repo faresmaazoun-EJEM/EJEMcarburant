@@ -60,6 +60,16 @@ test('admin : les 6 onglets, sur PC et téléphone, et les bons appels serveur',
       assert.equal(await p.textContent('.cnt'), '2', 'pleins + documents à vérifier');
       await p.click('[data-dd="refuser"]'); await p.waitForSelector('text=Écris le motif');
       await p.fill('[data-dm="d1"]', 'Photo floue'); await p.click('[data-dd="refuser"]'); await p.waitForSelector('text=Document refusé');
+      // Historique : correction d'une opération (tous les champs) et annulation
+      await p.click('[data-o="h"]'); await p.selectOption('#hm', 'tout'); await p.click('[data-h="a1"]');
+      await p.waitForSelector('[data-op="modifier"]');
+      await p.fill('[data-of="a1"][data-k="prix"]', '2,205'); await p.click('[data-op="modifier"]'); await p.waitForSelector('text=Écris le motif');
+      await p.fill('[data-of="a1"][data-k="station"]', 'Total Lac'); await p.fill('[data-om="a1"]', 'relu');
+      await p.click('[data-op="modifier"]'); await p.waitForSelector('text=Opération corrigée');
+      const mo = appels.find((a) => a[0] === 'adminModifierOperation')[1];
+      assert.equal(mo[0], 'a1'); assert.equal(mo[1].station, 'Total Lac'); assert.equal(mo[2], 'relu');
+      await p.fill('[data-om="a1"]', 'doublon'); await p.click('[data-op="annuler"]'); await p.waitForSelector('text=Opération annulée');
+      assert.deepEqual(appels.find((a) => a[0] === 'adminAnnulerOperation')[1], ['a1', 'doublon']);
       assert.deepEqual(appels.find((a) => a[0] === 'adminDocument')[1], ['d1', 'refuser', 'Photo floue']);
       await p.click('[data-o="t"]'); await p.waitForSelector('text=82 / 100');
       assert.equal(await p.isVisible('text=CA HT'), false, 'plus de CA Odoo');

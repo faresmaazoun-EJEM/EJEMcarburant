@@ -43,11 +43,14 @@ test('connexion, accueil, plein lu par l\'IA, envoi, historique, sur téléphone
       connexion: q.pin === '1234' ? { ok: true, jeton: 'J1', ...ACCUEIL } : { ok: false, erreur: 'E-mail ou code incorrect (4 essais restants)' },
       accueil: { ok: true, ...ACCUEIL },
       lire: { ok: true, lu: { date: '2026-12-04', station: 'Total Radès', litres: 61.2, prix: 2.205, montant: 134.946, carte: '0602', solde: 1091.07, compteur: 116581 } },
+      controler: { ok: true, problemes: +String(q.valeurs && q.valeurs.montant).replace(',', '.') > 1000 ? [{ champ: 'montant', propose: 124.946, texte: 'Montant 124946 DT impossible. Voulais-tu dire 124,946 ?' }] : [], doublon: null },
       enregistrer: { ok: true, statut: 'Validé', alertes: [] },
+      modifier: { ok: true, statut: 'À vérifier', alertes: [] },
+      annuler: { ok: true, statut: 'Annulé' },
       documents: { ok: true, docs: DOCS },
       lireDocument: { ok: true, lu: { date: '2029-06-30', categories: ['B'] } },
       envoyerDocument: { ok: true, docs: DOCS.map((d) => d.k === q.k ? { ...d, etat: 'avalider', date: q.date, modifiable: true, categories: (q.categories || []).join(', ') } : d) },
-      historique: { ok: true, mois: q.mois || '2026-12', verrouille: q.mois === '2026-11', unite: 'km', resume: [{ mois: '2026-12', pleins: 1, litres: 61.2, km: 462, conso: 13.2, montant: 134.946, verrouille: false }, { mois: '2026-11', pleins: 9, litres: 233.56, km: 1884, conso: 12.4, montant: 515, verrouille: true }], operations: [{ date: '2026-12-04', type: 'Carburant', litres: 61.2, montant: 134.946, compteur: 116581, statut: 'Validé', motif: '' }] }
+      historique: { ok: true, mois: q.mois || '2026-12', verrouille: q.mois === '2026-11', unite: 'km', resume: [{ mois: '2026-12', pleins: 1, litres: 61.2, km: 462, conso: 13.2, montant: 134.946, verrouille: false }, { mois: '2026-11', pleins: 9, litres: 233.56, km: 1884, conso: 12.4, montant: 515, verrouille: true }], operations: [{ id: 'a1', date: '2026-12-04', type: 'Carburant', station: 'Total', litres: 61.2, prix: 2.205, montant: 134.946, carte: '0602', compteur: 116581, solde_lu: 1091.07, statut: 'Validé', motif: '', modifiable: true }] }
     }[q.action];
     r.fulfill({ contentType: 'application/json', body: JSON.stringify(rep) });
   });
@@ -75,7 +78,12 @@ test('connexion, accueil, plein lu par l\'IA, envoi, historique, sur téléphone
     await p.click('#lire');
     await p.waitForSelector('text=Lu par l\'IA');
     assert.equal(await p.inputValue('[data-v="montant"]'), '134.946');
-    await p.fill('[data-v="montant"]', '124.946');
+    await p.fill('[data-v="montant"]', '124946');
+    assert.equal(await p.textContent('[data-n="montant"]'), '= 124 946');
+    await p.click('#env');
+    await p.waitForSelector('text=Voulais-tu dire 124,946');
+    await p.click('#corr');
+    assert.equal(await p.inputValue('[data-v="montant"]'), '124.946');
     await p.click('#env');
     await p.waitForSelector('text=Enregistré');
     const env = appels.find((a) => a.action === 'enregistrer');
@@ -84,6 +92,21 @@ test('connexion, accueil, plein lu par l\'IA, envoi, historique, sur téléphone
 
     await p.click('[data-t="h"]');
     await p.waitForSelector('text=Opérations de déc. 2026');
+    // Le chauffeur corrige puis annule son ticket
+    await p.click('[data-mod="0"]');
+    await p.waitForSelector('text=Correction d\'un ticket déjà envoyé');
+    assert.equal(await p.inputValue('[data-v="prix"]'), '2.205');
+    await p.fill('[data-v="prix"]', '2,205');
+    await p.click('#env');
+    await p.waitForSelector('text=Correction enregistrée');
+    const mod = appels.find((a) => a.action === 'modifier');
+    assert.equal(mod.id, 'a1'); assert.equal(mod.valeurs.prix, '2,205'); assert.equal(mod.valeurs.solde, '1091.07'); assert.ok(!mod.ticket);
+    await p.click('[data-t="h"]');
+    await p.waitForSelector('[data-ann="0"]');
+    p.once('dialog', (d) => d.accept());
+    await p.click('[data-ann="0"]');
+    await p.waitForFunction(() => document.querySelectorAll('[data-ann]').length === 1);
+    assert.equal(appels.filter((a) => a.action === 'annuler')[0].id, 'a1');
     await p.click('#b12');
     await p.waitForSelector('text=12 derniers mois');
     await p.click('[data-m="2026-11"]');

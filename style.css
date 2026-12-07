@@ -57,3 +57,5 @@ tr.sel td{background:color-mix(in srgb,var(--pri) 10%,transparent)}
 .wait{position:fixed;inset:0;background:#0006;display:grid;place-items:center;color:#fff;font-weight:700;z-index:9}
 
 .cats{display:flex;flex-wrap:wrap;gap:6px}.cats label{display:flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:15px;cursor:pointer;background:var(--card)}
+.barre b,.barre .row span{text-decoration:line-through;opacity:.6}
+.f small{color:var(--mut);font-size:11px;min-height:13px}

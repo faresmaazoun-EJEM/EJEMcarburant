@@ -33,11 +33,17 @@ function etatVidange(v) {
  * p : plein envoyé ; v : véhicule ; prec : dernier plein carburant validé du véhicule (ou null) ; aujourdhui.
  * Une correction manuelle du chauffeur n'est pas une alerte (elle est seulement tracée).
  */
-function controles(p, v, prec, aujourdhui) {
+function controles(p, v, precs, aujourdhui) {
   var a = [];
+  // precs : pleins carburant valides envoyés avant celui-ci (un seul objet accepté pour les anciens appels).
+  precs = !precs ? [] : Array.isArray(precs) ? precs.slice() : [precs];
+  precs.sort(function (x, y) { return (+y.compteur) - (+x.compteur); });
   if (p.date > aujourdhui) a.push('Date du ticket dans le futur');
   else if (jours(p.date, aujourdhui) > 7) a.push('Ticket de plus de 7 jours');
-  if (p.type !== 'Carburant') return a;
+  if (p.type !== 'Carburant') {
+    if (p.montant > PLAGES.achatAlerte) a.push('Montant élevé : ' + p.montant + ' DT');
+    return a;
+  }
 
   var montantCalc = p.litres * p.prix;
   if (p.prix > 0 && Math.abs(montantCalc - p.montant) > Math.max(0.5, p.montant * 0.01))
@@ -47,15 +53,65 @@ function controles(p, v, prec, aujourdhui) {
   if (p.carte && v.carte && String(v.carte).slice(-4) !== String(p.carte).slice(-4))
     a.push('Carte …' + String(p.carte).slice(-4) + ' différente de celle du véhicule (…' + String(v.carte).slice(-4) + ')');
 
-  var dernier = prec ? +prec.compteur : +v.compteur;
+  var dernier = precs.length ? +precs[0].compteur : +v.compteur;
   var d = p.compteur - dernier;
   if (!(d > 0)) { a.push('Compteur (' + p.compteur + ') pas supérieur au précédent (' + dernier + ')'); return a; }
-  if (!prec) return a; // premier plein : pas de conso calculable
-  var conso = v.unite === 'h' ? p.litres / d : p.litres / d * 100;
+  var conso = consoGlissante(p, precs, v.unite);
+  if (conso == null) return a; // premier plein : pas de conso calculable
   var unite = v.unite === 'h' ? ' L/h' : ' L/100 km';
   if (v.objectif && conso > v.objectif * 1.3) a.push('Consommation anormale : ' + conso.toFixed(1) + unite + ' (objectif ' + v.objectif + ')');
   if (v.objectif && conso < v.objectif * 0.5) a.push('Consommation très basse : ' + conso.toFixed(1) + unite + ' (plein précédent incomplet ?)');
   return a;
+}
+
+/**
+ * Conso sur au moins 500 km (20 h pour le chariot) : on remonte les pleins précédents jusqu'à couvrir cette distance,
+ * en additionnant les litres mis entre-temps. Un petit plein suivi d'un plein complet ne crée plus de fausse alerte.
+ * Sans assez d'historique, on prend le plus long écart disponible. precs triés du compteur le plus haut au plus bas.
+ */
+function consoGlissante(p, precs, unite) {
+  var min = unite === 'h' ? 20 : 500, L = +p.litres, res = null;
+  for (var i = 0; i < precs.length; i++) {
+    var dist = p.compteur - (+precs[i].compteur);
+    if (dist > 0) res = unite === 'h' ? L / dist : L / dist * 100;
+    if (dist >= min) break;
+    L += +precs[i].litres || 0;
+  }
+  return res;
+}
+
+/** Plages de vraisemblance (bloquantes) : une saisie hors plage est refusée avant l'envoi. */
+var PLAGES = { prix: [1.5, 3.5], solde: [0, 5000], achat: [1, 5000], vidangeMin: 20, achatAlerte: 1500, km: 2000, h: 100 };
+
+/**
+ * Chiffres impossibles d'une opération. Renvoie [{ champ, texte, propose }] ; propose = la valeur corrigée probable
+ * (virgule oubliée : divisé par 10, 100 ou 1000) quand elle tombe dans la plage.
+ * v : { reservoir, unite } ; bornes : { compteurMin, compteurMax } (null si inconnues).
+ */
+function plages(p, v, bornes) {
+  var e = [], b = bornes || {};
+  function nb(x) { return String(Math.round(x * 1000) / 1000).replace('.', ','); }
+  function hors(champ, nom, val, min, max, unite) {
+    if (val >= min && val <= max) return;
+    var propose = null;
+    // Le dinar a 3 décimales (millimes) ; les litres en ont 2 sur les tickets.
+    (champ === 'litres' ? [100, 10, 1000] : [1000, 100, 10]).forEach(function (k) { if (propose == null && val / k >= min && val / k <= max) propose = Math.round(val / k * 1000) / 1000; });
+    e.push({ champ: champ, propose: propose, texte: nom + ' ' + nb(val) + unite + ' impossible (de ' + nb(min) + ' à ' + nb(max) + unite + ')' +
+      (propose != null ? '. Voulais-tu dire ' + nb(propose) + ' ?' : '') });
+  }
+  if (p.type === 'Carburant') {
+    hors('prix', 'Prix au litre', p.prix, PLAGES.prix[0], PLAGES.prix[1], ' DT');
+    hors('litres', 'Litres', p.litres, 1, v.reservoir ? v.reservoir * 1.05 : 500, ' L');
+    var prix = p.prix >= PLAGES.prix[0] && p.prix <= PLAGES.prix[1] ? p.prix : PLAGES.prix[1];
+    hors('montant', 'Montant', p.montant, 1, (v.reservoir ? v.reservoir : 500) * prix * 1.1, ' DT');
+  } else hors('montant', 'Montant', p.montant, p.type === 'Vidange' ? PLAGES.vidangeMin : PLAGES.achat[0], PLAGES.achat[1], ' DT');
+  if (p.solde_lu !== '' && p.solde_lu != null) hors('solde', 'Solde carte', +p.solde_lu, PLAGES.solde[0], PLAGES.solde[1], ' DT');
+  if (!(p.compteur > 0)) e.push({ champ: 'compteur', propose: null, texte: 'Compteur manquant' });
+  else if (b.compteurMin != null && p.compteur < b.compteurMin)
+    e.push({ champ: 'compteur', propose: null, texte: 'Compteur ' + p.compteur + ' inférieur au dernier relevé avant cette date (' + b.compteurMin + ')' });
+  else if (b.compteurMax != null && p.compteur > b.compteurMax)
+    e.push({ champ: 'compteur', propose: null, texte: 'Compteur ' + p.compteur + ' trop haut : plus de ' + (v.unite === 'h' ? PLAGES.h + ' h' : PLAGES.km + ' km') + ' depuis le dernier relevé (' + (b.compteurMax - (v.unite === 'h' ? PLAGES.h : PLAGES.km)) + ')' });
+  return e;
 }
 
 /**
@@ -84,4 +140,4 @@ function etatDocument(date, enAttente, aujourdhui) {
 /** Recharge proposée = solde désiré − dernier solde lu, arrondie au dinar supérieur. */
 function rechargeProposee(soldeDesire, solde) { return Math.max(0, Math.ceil(soldeDesire - solde)); }
 
-if (typeof module !== 'undefined') module.exports = { moisDe: moisDe, moisVerrouille: moisVerrouille, jours: jours, ageVehicule: ageVehicule, etatVidange: etatVidange, controles: controles, score: score, etatDocument: etatDocument, rechargeProposee: rechargeProposee };
+if (typeof module !== 'undefined') module.exports = { moisDe: moisDe, moisVerrouille: moisVerrouille, jours: jours, ageVehicule: ageVehicule, etatVidange: etatVidange, controles: controles, score: score, etatDocument: etatDocument, rechargeProposee: rechargeProposee, consoGlissante: consoGlissante, plages: plages, PLAGES: PLAGES };
