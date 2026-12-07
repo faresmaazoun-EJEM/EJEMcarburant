@@ -65,39 +65,36 @@ test('pleins à vérifier : motif obligatoire, rejet envoyé au chauffeur, corre
   assert.equal(g.trouver_('Pleins', 'id', p.id).statut, 'Rejeté');
 });
 
-test('recharge : un ticket manquant bloque la carte', () => {
-  const { g, plein } = parc();
-  plein({ compteur: 115400, solde: 1000 });
-  plein({ compteur: 115800, solde: 911.8 }); // 1000 − 88,2 = 911,8 : cohérent
-  let r = g.adminRecharges()[0];
-  assert.equal(r.bloque, false); assert.equal(r.besoin, 1500 - 911.8 > 0 ? Math.ceil(1500 - 911.8) : 0);
-  plein({ compteur: 116200, solde: 760 }); // attendu 823,6 : 63,6 DT dépensés sans ticket
-  r = g.adminRecharges()[0];
-  assert.equal(r.bloque, true); assert.equal(r.ecart, 63.6);
+test('recharge : à recharger = budget − dernier solde lu ; consommation du mois ; demande PDF sans effet', () => {
+  const { g, plein } = parc('2026-11-28');
+  plein({ compteur: 115400, solde: 1000, date: '2026-11-27' });
+  plein({ compteur: 115800, solde: 760, date: '2026-11-28' }); // 63,6 DT sans ticket : plus de blocage
+  vmAujourdhui(g, '2026-12-05');
+  const r = g.adminRecharges()[0];
+  assert.equal(r.besoin, 740); assert.equal(r.conso, 176.4); assert.equal(r.bloque, undefined);
+  g.mails.length = 0;
+  const pdf = g.adminDemandeRecharge([{ vehicule_id: r.id, montant: 700 }]);
+  assert.equal(pdf.nom, 'DR-2026-12.pdf');
+  assert.equal(g.lire_onglet_('Recharges').length, 0); assert.equal(g.mails.length, 0);
+  assert.equal(g.adminRecharges()[0].besoin, 740, 'la demande ne change aucun calcul');
 });
 
-test('clôture : refusée s\'il reste des pleins à vérifier, sinon ordre de recharge en un clic, rien vers Odoo', () => {
-  const { g, id, plein } = parc('2026-11-28');
-  plein({ compteur: 115400, date: '2026-11-27' });
-  plein({ compteur: 115800, date: '2026-11-27', montant: 80 });
-  vmAujourdhui(g, '2026-12-05');
-  assert.throws(() => g.adminCloturer('2026-11', []), /à vérifier/);
-  const p = g.lire_onglet_('Pleins').find((x) => x.statut === 'À vérifier');
-  vmAujourdhui(g, '2026-12-01'); g.adminDecision(p.id, 'corriger', { montant: 88.2 }, 'Montant relu sur la photo'); vmAujourdhui(g, '2026-12-05');
-
-  const appels = [];
-  g.reseau = (u) => { appels.push(u); return { getResponseCode: () => 200, getContentText: () => '{}' }; };
-  assert.throws(() => g.adminCloturer('2026-13', []), /Mois invalide/);
-  g.mails.length = 0;
-  const r = g.adminCloturer('2026-11', [{ vehicule_id: id, montant: 500 }]);
-  assert.equal(r.odoo, undefined); assert.equal(appels.length, 0, 'aucun appel réseau (Odoo retiré)');
+test('clôture automatique le 2 : mois verrouillé, demande préremplie par e-mail, pleins à vérifier listés, une seule fois', () => {
+  const { g, plein } = parc('2026-11-28');
+  plein({ compteur: 115400, solde: 1000, date: '2026-11-27' });
+  plein({ compteur: 115800, date: '2026-11-27', montant: 80 }); // à vérifier
+  vmAujourdhui(g, '2026-12-01'); g.mails.length = 0;
+  assert.equal(g.clotureAuto_(), null);
+  vmAujourdhui(g, '2026-12-02');
+  g.alertesQuotidiennes();
   assert.deepEqual(g.moisClos_(), ['2026-11']);
-  assert.equal(g.lire_onglet_('Recharges').length, 1);
-  assert.match(g.mails[0].subject, /Ordre de recharge OR-2026-12/); assert.equal(g.mails[0].attachments[0].type, 'application/pdf');
-  assert.doesNotMatch(g.mails[0].htmlBody, /Odoo/);
-  assert.equal(typeof g.adminCA, 'undefined'); assert.equal(typeof g.envoyerOdoo_, 'undefined');
-  // Le mois clôturé est verrouillé pour les chauffeurs
-  assert.equal(g.moisVerrouille('2026-11', '2026-12-01', g.moisClos_()), true);
+  const m = g.mails.find((x) => /Clôture de 2026-11/.test(x.subject));
+  assert.ok(m); assert.equal(m.to, 'vehicule@ejem.tn'); assert.equal(m.attachments[0].type, 'application/pdf');
+  assert.match(m.htmlBody, /1 ticket\(s\) encore à vérifier/); assert.match(m.htmlBody, /<b>500<\/b>/);
+  assert.equal(g.lire_onglet_('Recharges').length, 0);
+  vmAujourdhui(g, '2026-12-03'); g.mails.length = 0;
+  assert.equal(g.clotureAuto_(), null, 'pas de deuxième clôture');
+  assert.equal(typeof g.adminCloturer, 'undefined');
 });
 
 function vmAujourdhui(g, d) { require('vm').runInContext(`aujourdhui_ = function () { return '${d}'; }`, g); }

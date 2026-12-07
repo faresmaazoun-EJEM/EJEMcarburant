@@ -25,8 +25,8 @@ const DONNEES = {
     { id: 'd2', envoye_le: '2026-12-04T08:00:00Z', type: 'permis', vehicule_id: '3', chauffeur_email: 'nidhal@ejem.tn', par: 'fares@ejem.tn', date_fin: '2029-06-30', categories: 'B', statut: 'Validé' }
   ]
 };
-const RECHARGES = [{ id: '3', nom: 'Iveco Daily 35C15', immat: '4212 TU 240', carte: '0602', solde_desire: 1500, solde: 1226.016, solde_date: '2026-12-05', attendu: 1290.5, ecart: 64.5, tickets: 2, bloque: true, besoin: 274 },
-  { id: '5', nom: 'Chariot Hangcha 30', immat: 'ES 36252', carte: '0503', solde_desire: 230, solde: 47.701, solde_date: '2026-12-02', attendu: null, ecart: 0, tickets: 0, bloque: false, besoin: 183 }];
+const RECHARGES = [{ id: '3', nom: 'Iveco Daily 35C15', immat: '4212 TU 240', carte: '0602', solde_desire: 1500, solde: 1226.016, solde_date: '2026-12-05', conso: 412.5, besoin: 274 },
+  { id: '5', nom: 'Chariot Hangcha 30', immat: 'ES 36252', carte: '0503', solde_desire: 230, solde: 47.701, solde_date: '2026-12-02', conso: 93.1, besoin: 183 }];
 
 test('admin : les 6 onglets, sur PC et téléphone, et les bons appels serveur', async () => {
   const b = await chromium.launch(), erreurs = [];
@@ -40,7 +40,7 @@ test('admin : les 6 onglets, sur PC et téléphone, et les bons appels serveur',
     await p.exposeFunction('serveur', (f, args) => {
       appels.push([f, args]);
       return { adminDonnees: DONNEES, adminRecharges: RECHARGES, adminPhotos: { ticket: '', compteur: '' }, adminPhotoDocument: { mime: 'image/jpeg', photo: 'data:image/jpeg;base64,AAAA' }, adminPdf: { nom: 'Recap.pdf', b64: 'JVBERg==' }, adminScores: [{ id: '3', score: 82 }],
-        adminCloturer: { numero: 'OR-2026-12', pdf: 'https://drive/pdf', lignes: 1 } }[f] ?? '3';
+        adminDemandeRecharge: { nom: 'DR-2026-12.pdf', b64: 'JVBERg==' } }[f] ?? '3';
     });
     await p.addInitScript(() => {
       const run = (ok, ko) => new Proxy({}, { get: (_, k) => k === 'withSuccessHandler' ? (f) => run(f, ko) : k === 'withFailureHandler' ? (f) => run(ok, f) : (...a) => window.serveur(k, a).then((r) => ok && ok(r)) });
@@ -49,7 +49,7 @@ test('admin : les 6 onglets, sur PC et téléphone, et les bons appels serveur',
     await p.goto('file://' + path.join(__dirname, '../apps-script/Admin.html'));
     await p.waitForSelector('text=Iveco Daily 35C15');
     assert.ok(await p.isVisible('text=Vidange dans 81 km'));
-    for (const [o, texte] of [['c', '4821'], ['a', 'Lu par l\'IA'], ['h', 'opérations'], ['t', 'Par véhicule'], ['r', 'Écart 64,500 DT'], ['p', 'Commerciale Total']]) {
+    for (const [o, texte] of [['c', '4821'], ['a', 'Lu par l\'IA'], ['h', 'opérations'], ['t', 'Par véhicule'], ['r', 'Consommation du mois'], ['p', 'Commerciale Total']]) {
       await p.click(`[data-o="${o}"]`);
       await p.waitForSelector(`text=${texte}`);
       const sw = await p.evaluate(() => document.documentElement.scrollWidth);
@@ -77,14 +77,12 @@ test('admin : les 6 onglets, sur PC et téléphone, et les bons appels serveur',
       assert.match(appels.find((a) => a[0] === 'adminPdf')[1][1], /Tableau de bord du parc/);
       await p.selectOption('#rv', '3'); await p.waitForSelector('text=Récap Iveco Daily 35C15'); await p.waitForSelector('th:has-text("Prix/L")');
       await p.selectOption('#rv', '');
-      await p.click('[data-o="r"]'); await p.waitForSelector('text=Recharger quand même');
-      await p.click('[data-f="3"]');
-      await p.click('#go');
-      await p.waitForSelector('text=Fait en un clic');
-      assert.equal(await p.isVisible('text=Odoo'), false);
-      const cl = appels.find((a) => a[0] === 'adminCloturer');
-      assert.equal(cl[1][0], '2026-11');
-      assert.deepEqual(cl[1][1].map((l) => [l.vehicule_id, l.montant, l.force]), [['3', 274, true], ['5', 183, false]]);
+      await p.click('[data-o="r"]'); await p.waitForSelector('text=Recharge retenue');
+      assert.equal(await p.isVisible('text=Recharger quand même'), false);
+      await p.fill('[data-m="5"]', '150'); await p.press('[data-m="5"]', 'Tab'); await p.waitForSelector('text=424 DT');
+      await p.click('#dr'); await p.waitForSelector('text=DR-2026-12.pdf');
+      const dr = appels.find((a) => a[0] === 'adminDemandeRecharge');
+      assert.deepEqual(dr[1][0].map((l) => [l.vehicule_id, l.montant]), [['3', 274], ['5', 150]]);
       await p.screenshot({ path: path.join(__dirname, 'admin-recharges.png'), fullPage: true });
       await p.click('[data-o="v"]'); await p.fill('[data-k="reservoir"]', '95'); await p.fill('[data-k="vid_compteur"]', '110500'); await p.click('#save');
       await p.waitForSelector('text=Véhicule enregistré');

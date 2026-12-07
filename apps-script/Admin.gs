@@ -298,61 +298,58 @@ function adminPdf(html, titre) {
 /* ---------- Recharges et clôture ---------- */
 
 /**
- * Contrôle « pas de photo, pas de recharge » par carte : entre les deux derniers soldes lus sur les tickets,
- * ancien solde + recharges − tickets doit donner le nouveau solde. Un écart de plus de 5 DT = dépense sans ticket.
+ * Recharges du mois : à recharger = budget (solde désiré) − dernier solde lu sur un ticket, jamais négatif.
+ * Consommation = carburant TTC du mois (tickets valides). Aucun contrôle de solde attendu (décision de Fares, 07/12).
  */
-function controleCarte_(v, pleins, recharges) {
-  // Les lignes du registre sont dans l'ordre d'envoi : on travaille sur leur position.
-  var duV = pleins.filter(function (r) { return String(r.vehicule_id) === String(v.id) && compte_(r); });
-  var lus = duV.map(function (r, i) { return r.solde_lu !== '' ? i : -1; }).filter(function (i) { return i >= 0; });
-  if (lus.length < 2) return { attendu: null, ecart: 0, tickets: 0 };
-  var ia = lus[lus.length - 2], ib = lus[lus.length - 1], a = duV[ia], b = duV[ib];
-  var tickets = duV.slice(ia + 1, ib + 1).filter(function (r) { return r.type === 'Carburant'; });
-  // shortcut: recharges rattachées au jour près ; une recharge le jour même du ticket A compte après lui.
-  var da = fmt_(a.envoye_le), db = fmt_(b.envoye_le);
-  var rech = recharges.filter(function (r) { return String(r.vehicule_id) === String(v.id) && r.date >= da && r.date <= db; })
-    .reduce(function (t, r) { return t + (+r.montant); }, 0);
-  var attendu = +a.solde_lu + rech - tickets.reduce(function (t, r) { return t + (+r.montant); }, 0);
-  return { attendu: Math.round(attendu * 1000) / 1000, ecart: Math.round((attendu - (+b.solde_lu)) * 1000) / 1000, tickets: tickets.length };
+function lignesRecharge_(mois) {
+  var pleins = lire_onglet_('Pleins');
+  return lire_onglet_('Vehicules').filter(function (v) { return v.statut !== 'Retiré'; }).map(function (v) {
+    var conso = pleins.filter(function (r) { return String(r.vehicule_id) === String(v.id) && fmt_(r.mois).slice(0, 7) === mois && r.type === 'Carburant' && compte_(r); })
+      .reduce(function (t, r) { return t + (+r.montant || 0); }, 0);
+    return { id: v.id, nom: v.nom, immat: v.immat, carte: String(v.carte).slice(-4), carte_complete: v.carte, solde_desire: +v.solde_desire || 0,
+      solde: +v.solde || 0, solde_date: fmt_(v.solde_date), conso: Math.round(conso * 1000) / 1000, besoin: rechargeProposee(+v.solde_desire || 0, +v.solde || 0) };
+  });
 }
+function moisPrecedentDe_(auj) { var a = +auj.slice(0, 4), m = +auj.slice(5, 7) - 1; if (!m) { a--; m = 12; } return a + '-' + ('0' + m).slice(-2); }
 
 function adminRecharges() {
   admin_();
-  var pleins = lire_onglet_('Pleins'), rech = lire_onglet_('Recharges').map(function (r) { r.date = fmt_(r.date); return r; });
-  return lire_onglet_('Vehicules').filter(function (v) { return v.statut !== 'Retiré'; }).map(function (v) {
-    var c = controleCarte_(v, pleins, rech);
-    return { id: v.id, nom: v.nom, immat: v.immat, chauffeur_email: v.chauffeur_email, carte: String(v.carte).slice(-4), solde_desire: +v.solde_desire,
-      solde: +v.solde, solde_date: fmt_(v.solde_date), attendu: c.attendu, ecart: c.ecart, tickets: c.tickets, bloque: Math.abs(c.ecart) > 5,
-      besoin: rechargeProposee(+v.solde_desire, +v.solde) };
-  });
+  return lignesRecharge_(moisPrecedentDe_(aujourdhui_())).map(function (l) { delete l.carte_complete; return l; });
+}
+
+/** Demande de recharge PDF (document pour Total) : n'enregistre rien et ne change aucun calcul. lignes : [{ vehicule_id, montant }]. */
+function adminDemandeRecharge(lignes) {
+  admin_();
+  var pdf = demandeRecharge_(lignes);
+  return { nom: pdf.getName(), b64: Utilities.base64Encode(pdf.getBytes()) };
+}
+function demandeRecharge_(lignes) {
+  var vehicules = {}; lire_onglet_('Vehicules').forEach(function (v) { vehicules[v.id] = v; });
+  var auj = aujourdhui_();
+  var L = (lignes || []).filter(function (l) { return num_(l.montant) > 0 && vehicules[l.vehicule_id]; })
+    .map(function (l) { return { v: vehicules[l.vehicule_id], montant: num_(l.montant) }; });
+  return ordreRecharge_('DR-' + auj.slice(0, 7), auj, L, params_());
 }
 
 /**
- * Un seul bouton : clôture le mois, crée l'ordre de recharge PDF et enregistre les recharges.
- * lignes : [{ vehicule_id, montant, force }]. Refusé tant qu'il reste des pleins à vérifier dans le mois.
+ * Clôture automatique, appelée chaque jour par alertesQuotidiennes : le 2 du mois (le verrouillage par la date reste le filet),
+ * le mois précédent est verrouillé et la demande de recharge préremplie part par e-mail, avec la liste des pleins encore à vérifier.
  */
-function adminCloturer(mois, lignes) {
-  var qui = admin_(), p = params_();
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mois)) throw new Error('Mois invalide');
-  var aVerifier = lire_onglet_('Pleins').filter(function (r) { return fmt_(r.mois).slice(0, 7) === mois && r.statut === 'À vérifier'; }).length;
-  if (aVerifier) throw new Error(aVerifier + ' plein(s) à vérifier dans ce mois : traite-les d\'abord');
-  var clos = moisClos_();
-  if (clos.indexOf(mois) < 0) { clos.push(mois); p.mois_clos = clos.join(','); ecrireParams_(p); }
-
-  var vehicules = {}; lire_onglet_('Vehicules').forEach(function (v) { vehicules[v.id] = v; });
-  var auj = aujourdhui_(), numero = 'OR-' + auj.slice(0, 7);
-  var L = (lignes || []).filter(function (l) { return num_(l.montant) > 0 && vehicules[l.vehicule_id]; });
-  L.forEach(function (l) {
-    var v = vehicules[l.vehicule_id], m = num_(l.montant);
-    ajouter_('Recharges', { date: auj, mois: mois, vehicule_id: v.id, carte: v.carte, montant: m, ordre: numero, force: l.force ? 'oui' : '' });
-    majLigne_('Vehicules', 'id', String(v.id), { solde: String(+v.solde + m), solde_date: auj });
-  });
-  var pdf = ordreRecharge_(numero, auj, L.map(function (l) { return { v: vehicules[l.vehicule_id], montant: num_(l.montant) }; }), p);
-  var fichier = DriveApp.getFolderById(p.dossier_photos).createFile(pdf);
-  MailApp.sendEmail({ to: p.email_notif, name: 'EJEM Carburant', subject: '[Carburant] Ordre de recharge ' + numero, attachments: [pdf],
-    htmlBody: '<p>Mois ' + mois + ' clôturé. Ordre de recharge ' + numero + ' en pièce jointe, à transmettre à la commerciale Total.</p>' });
-  journal_(qui, 'clôture', mois + ' · ' + numero);
-  return { numero: numero, pdf: fichier.getUrl(), lignes: L.length };
+function clotureAuto_() {
+  var auj = aujourdhui_(), mois = moisPrecedentDe_(auj), p = params_(), clos = moisClos_();
+  if (auj.slice(8, 10) !== '02' || clos.indexOf(mois) >= 0) return null;
+  clos.push(mois); p.mois_clos = clos.join(','); ecrireParams_(p);
+  var L = lignesRecharge_(mois), pdf = demandeRecharge_(L.map(function (l) { return { vehicule_id: l.id, montant: l.besoin }; }));
+  var av = lire_onglet_('Pleins').filter(function (r) { return fmt_(r.mois).slice(0, 7) === mois && r.statut === 'À vérifier'; });
+  var td = 'style="border:1px solid #ccc;padding:4px 8px"';
+  MailApp.sendEmail({ to: p.email_notif, name: 'EJEM Carburant', subject: '[Carburant] Clôture de ' + mois + ' · demande de recharge ' + pdf.getName().replace('.pdf', ''), attachments: [pdf],
+    htmlBody: '<p>Le mois ' + mois + ' est clôturé : les chauffeurs ne peuvent plus modifier ses tickets.</p>' +
+      '<table style="border-collapse:collapse"><tr><th ' + td + '>Véhicule</th><th ' + td + '>Budget</th><th ' + td + '>Dernier solde lu</th><th ' + td + '>Consommation</th><th ' + td + '>À recharger</th></tr>' +
+      L.map(function (l) { return '<tr><td ' + td + '>' + esc_(l.nom) + '</td><td ' + td + '>' + l.solde_desire + '</td><td ' + td + '>' + l.solde.toFixed(3) + ' (' + l.solde_date + ')</td><td ' + td + '>' + l.conso.toFixed(3) + '</td><td ' + td + '><b>' + l.besoin + '</b></td></tr>'; }).join('') + '</table>' +
+      (av.length ? '<p><b>' + av.length + ' ticket(s) encore à vérifier</b> (corrigeables dans l\'admin) : ' + av.map(function (r) { return esc_(fmt_(r.date) + ' ' + r.montant + ' DT'); }).join(', ') + '</p>' : '') +
+      '<p>Pour changer un montant, ouvre « Recharges du mois » dans l\'admin et génère à nouveau la demande.</p>' });
+  journal_('auto', 'clôture', mois);
+  return mois;
 }
 
 function ordreRecharge_(numero, date, lignes, p) {
@@ -360,7 +357,7 @@ function ordreRecharge_(numero, date, lignes, p) {
   var td = 'style="border:1px solid #ccc;padding:6px"';
   var html = '<div style="font-family:Arial;font-size:12px;color:#1f2328">' +
     '<table style="width:100%"><tr><td><img src="https://faresmaazoun-ejem.github.io/EJEMcarburant/logo.png" width="64"><br>STE ETS JAMELDDINE MAAZOUN E-J-E-M<br>Les Berges du Lac, Tunis</td>' +
-    '<td style="text-align:right"><b style="font-size:16px">ORDRE DE RECHARGE</b><br>N° ' + numero + '<br>Tunis, le ' + date.split('-').reverse().join('/') + '</td></tr></table>' +
+    '<td style="text-align:right"><b style="font-size:16px">DEMANDE DE RECHARGE</b><br>N° ' + numero + '<br>Tunis, le ' + date.split('-').reverse().join('/') + '</td></tr></table>' +
     '<p><b>À :</b> ' + esc_(p.commerciale_total || 'Service commercial TotalEnergies') + '<br><b>Objet :</b> recharge des cartes carburant de la flotte EJEM</p>' +
     '<p>Merci de recharger les cartes ci-dessous des montants indiqués :</p>' +
     '<table style="border-collapse:collapse;width:100%"><tr><th ' + td + '>N° de carte</th><th ' + td + '>Véhicule</th><th ' + td + '>Montant (DT)</th></tr>' +

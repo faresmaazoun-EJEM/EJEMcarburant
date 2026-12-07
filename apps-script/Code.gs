@@ -574,6 +574,7 @@ function mailOperation_(c, v, p, statut, alertes, ia, pieces) {
 /** Déclencheur quotidien (7 h) : vidanges et documents qui arrivent à échéance, un seul e-mail par seuil. */
 function alertesQuotidiennes() {
   nettoyerSessions_();
+  try { clotureAuto_(); } catch (e) { journal_('auto', 'clôture en échec', String(e.message || e)); }
   var auj = aujourdhui_(), props = PropertiesService.getScriptProperties(), msgs = [], perso = {};
   var actifs = lire_onglet_('Chauffeurs').filter(function (c) { return c.statut === 'Actif'; });
   // Échéance d'un document : une ligne pour l'admin et une pour le chauffeur concerné (décision de Fares).
