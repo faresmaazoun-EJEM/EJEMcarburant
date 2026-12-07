@@ -78,7 +78,7 @@ test('admin : les 6 onglets, sur PC et téléphone, et les bons appels serveur',
       await p.selectOption('#rv', '3'); await p.waitForSelector('text=Récap Iveco Daily 35C15'); await p.waitForSelector('th:has-text("Prix/L")');
       await p.selectOption('#rv', '');
       await p.click('[data-o="r"]'); await p.waitForSelector('text=Recharge retenue');
-      assert.equal(await p.isVisible('text=Recharger quand même'), false);
+      assert.equal(await p.isVisible('text=Recharger quand même'), false); assert.ok(await p.isVisible('text=est clôturé'), 'le 5 décembre, novembre est clôturé');
       await p.fill('[data-m="5"]', '150'); await p.press('[data-m="5"]', 'Tab'); await p.waitForSelector('text=424 DT');
       await p.click('#dr'); await p.waitForSelector('text=DR-2026-12.pdf');
       const dr = appels.find((a) => a[0] === 'adminDemandeRecharge');
