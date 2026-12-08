@@ -16,7 +16,7 @@ const DONNEES = {
     { email: 'louay@ejem.tn', prenom: 'Louay', nom: 'Ben Hareb', vehicule_id: '5', statut: 'Actif', pin: false }
   ],
   pleins: [
-    { id: 'a1', envoye_le: '2026-11-03T08:00:00Z', date: '2026-11-03', mois: '2026-11', vehicule_id: '3', chauffeur_email: 'nidhal@ejem.tn', type: 'Carburant', litres: 60, prix: 2.205, montant: 132.3, compteur: 115000, statut: 'Validé', alertes: '' },
+    { id: 'a1', envoye_le: '2026-11-03T08:00:00Z', date: '2026-11-03', mois: '2026-11', vehicule_id: '3', chauffeur_email: 'nidhal@ejem.tn', type: 'Carburant', litres: 60, prix: 2.205, montant: 132.3, compteur: 115000, solde_lu: 1366.7, statut: 'Validé', alertes: '' },
     { id: 'a2', envoye_le: '2026-12-03T08:00:00Z', date: '2026-12-03', mois: '2026-12', vehicule_id: '3', chauffeur_email: 'nidhal@ejem.tn', type: 'Carburant', litres: 61.2, prix: 2.205, montant: 124.946, compteur: 115500, statut: 'À vérifier', alertes: 'Montant incohérent : 61.2 L × 2.205 = 134.946 DT', ia: '{"montant":134.946,"litres":61.2}', corrige: 'oui' }
   ],
   recharges: [],
@@ -75,6 +75,7 @@ test('admin : les 6 onglets, sur PC et téléphone, et les bons appels serveur',
       assert.equal(await p.isVisible('text=CA HT'), false, 'plus de CA Odoo');
       await p.click('#pdf'); await p.waitForSelector('text=Recap.pdf');
       assert.match(appels.find((a) => a[0] === 'adminPdf')[1][1], /Tableau de bord du parc/);
+      assert.ok(await p.isVisible('th:has-text("Dernier solde lu")'));
       await p.selectOption('#rv', '3'); await p.waitForSelector('text=Récap Iveco Daily 35C15'); await p.waitForSelector('th:has-text("Prix/L")');
       await p.selectOption('#rv', '');
       await p.click('[data-o="r"]'); await p.waitForSelector('text=Recharge retenue');
