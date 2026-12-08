@@ -22,8 +22,17 @@ test('montant corrigé qui ne colle plus au ticket', () => {
   assert.equal(a.length, 1); assert.match(a[0], /Montant incohérent/);
 });
 
-test('mauvaise carte, compteur qui recule, réservoir dépassé', () => {
-  assert.match(L.controles(plein({ carte: '0404' }), iveco, { compteur: 115649 }, '2026-12-05')[0], /Carte …0404/);
+test('carte contrôlée par les soldes (cas Iveco 30/11 → 03/12 : 160 DT sortis sans ticket)', () => {
+  const precs = [{ compteur: 115234, montant: 62, solde_lu: 1498.016 }];
+  assert.match(L.controles(plein({ compteur: 116119, litres: 50.79, montant: 112, solde_lu: 1226.016 }), iveco, precs, '2026-12-05')[0], /plus bas que prévu de 160\.000 DT/);
+  assert.ok(!L.controles(plein({ compteur: 116119, litres: 50.79, montant: 112, solde_lu: 1386.016 }), iveco, precs, '2026-12-05').some((a) => /Solde/.test(a)));
+  assert.ok(!L.controles(plein({ compteur: 116119, litres: 50.79, montant: 112, solde_lu: 1900 }), iveco, precs, '2026-12-05').some((a) => /Solde/.test(a))); // recharge
+  // plein intermédiaire sans solde lu : son montant est déduit
+  const p2 = [{ compteur: 115752, montant: 160, solde_lu: '' }, { compteur: 115234, montant: 62, solde_lu: 1498.016 }];
+  assert.ok(!L.controles(plein({ compteur: 116119, litres: 50.79, montant: 112, solde_lu: 1226.016 }), iveco, p2, '2026-12-05').some((a) => /Solde/.test(a)));
+});
+
+test('compteur qui recule, réservoir dépassé', () => {
   assert.match(L.controles(plein({ compteur: 115000 }), iveco, { compteur: 115649 }, '2026-12-05')[0], /Compteur/);
   assert.ok(L.controles(plein({ litres: 100, montant: 220.5 }), iveco, { compteur: 115649 }, '2026-12-05').some(a => /réservoir/.test(a)));
 });

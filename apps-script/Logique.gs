@@ -50,8 +50,20 @@ function controles(p, v, precs, aujourdhui) {
     a.push('Montant incohérent : ' + p.litres + ' L × ' + p.prix + ' = ' + montantCalc.toFixed(3) + ' DT');
   if (v.reservoir && p.litres > v.reservoir * 1.05)
     a.push('Litres supérieurs au réservoir (' + v.reservoir + ' L)');
-  if (p.carte && v.carte && String(v.carte).slice(-4) !== String(p.carte).slice(-4))
-    a.push('Carte …' + String(p.carte).slice(-4) + ' différente de celle du véhicule (…' + String(v.carte).slice(-4) + ')');
+  // Le ticket n'imprime pas le n° de carte : la carte se contrôle par l'enchaînement des soldes.
+  // Solde attendu = dernier solde lu − montants des pleins depuis. Plus haut = recharge (normal) ; plus bas = argent sorti sans ticket.
+  if (p.solde_lu !== '' && p.solde_lu != null) {
+    var depuis = 0;
+    for (var k = 0; k < precs.length; k++) {
+      if (+precs[k].compteur >= +p.compteur) continue;
+      if (precs[k].solde_lu !== '' && precs[k].solde_lu != null) {
+        var manque = (+precs[k].solde_lu - depuis - p.montant) - (+p.solde_lu);
+        if (manque > 1) a.push('Solde carte plus bas que prévu de ' + manque.toFixed(3) + ' DT : plein non déclaré ou carte utilisée ailleurs');
+        break;
+      }
+      depuis += +precs[k].montant || 0;
+    }
+  }
 
   var dernier = precs.length ? +precs[0].compteur : +v.compteur;
   var d = p.compteur - dernier;
@@ -82,8 +94,8 @@ function consoGlissante(p, precs, unite) {
 
 /**
  * Conso d'une période (un ou plusieurs mois) : du plein de référence R au dernier plein E de la période,
- * litres = tout ce qui a été mis après R jusqu'à E. R = dernier plein avant la période, reculé tant que E − R < 500 km (20 h) :
- * un petit plein juste avant la période ne fausse plus le mois. Null si pas de plein dans la période,
+ * litres = tout ce qui a été mis après R jusqu'à E. R = dernier plein avant la période, reculé tant que E − R < 1 500 km (20 h),
+ * sans franchir un trou de plus de 45 jours : les pleins partiels (carte vide) ne faussent plus le mois. Null si pas de plein dans la période,
  * pas de référence, ou trou de saisie de plus de 45 jours entre R et le premier plein de la période.
  * carb : pleins carburant valides { mois, date, compteur, litres } (n'importe quel ordre).
  */
@@ -91,10 +103,10 @@ function consoPeriode(carb, mois, unite) {
   var c = carb.filter(function (r) { return +r.compteur > 0; }).sort(function (a, b) { return (+a.compteur) - (+b.compteur); });
   var dans = c.filter(function (r) { return mois.indexOf(r.mois) >= 0; });
   if (!dans.length) return null;
-  var E = dans[dans.length - 1], P = dans[0], min = unite === 'h' ? 20 : 500;
+  var E = dans[dans.length - 1], P = dans[0], min = unite === 'h' ? 20 : 1500;
   var avant = c.filter(function (r) { return +r.compteur < +P.compteur; }), i = avant.length - 1;
   if (i < 0 || jours(String(avant[i].date).slice(0, 10), String(P.date).slice(0, 10)) > 45) return null;
-  while (i > 0 && (+E.compteur) - (+avant[i].compteur) < min) i--;
+  while (i > 0 && (+E.compteur) - (+avant[i].compteur) < min && jours(String(avant[i - 1].date).slice(0, 10), String(avant[i].date).slice(0, 10)) <= 45) i--;
   var R = avant[i], dist = (+E.compteur) - (+R.compteur);
   var litres = c.filter(function (r) { return +r.compteur > +R.compteur && +r.compteur <= +E.compteur; })
     .reduce(function (t, r) { return t + (+r.litres || 0); }, 0);

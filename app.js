@@ -92,7 +92,7 @@
   }
 
   /* ---------- Nouveau plein ---------- */
-  const F = [['date', 'Date du ticket', 'date'], ['station', 'Station', 'text'], ['litres', 'Litres', 'decimal'], ['prix', 'Prix au litre', 'decimal'], ['montant', 'Montant TTC (DT)', 'decimal'], ['carte', 'Carte (4 derniers chiffres)', 'numeric'], ['solde', 'Solde restant carte', 'decimal'], ['compteur', 'Compteur', 'numeric']];
+  const F = [['date', 'Date du ticket', 'date'], ['station', 'Station', 'text'], ['litres', 'Litres', 'decimal'], ['prix', 'Prix au litre', 'decimal'], ['montant', 'Montant TTC (DT)', 'decimal'], ['solde', 'Solde restant carte', 'decimal'], ['compteur', 'Compteur', 'numeric']];
   let saisie = null;
   function nouveau() {
     saisie = { type: 'Carburant', ticket: null, compteur: null, valeurs: { date: new Date().toLocaleDateString('sv-SE') }, ia: null };
@@ -134,7 +134,7 @@
   }
   /** Contrôle d'abord (chiffres impossibles, doublon), puis envoi ou correction. */
   async function envoyer(remplace) {
-    const s = saisie, manque = champs().filter(([k]) => !['station', 'carte', 'solde'].includes(k) && !String(s.valeurs[k] ?? '').trim()).map(([, l]) => l);
+    const s = saisie, manque = champs().filter(([k]) => !['station', 'solde'].includes(k) && !String(s.valeurs[k] ?? '').trim()).map(([, l]) => l);
     if (!s.id && (!s.ticket || !s.compteur)) return formulaire('Les deux photos sont obligatoires.');
     if (manque.length) return formulaire('À remplir : ' + manque.join(', '));
     try {
@@ -236,7 +236,7 @@
     A.querySelectorAll('[data-m]').forEach((t) => t.onclick = () => historique(t.dataset.m));
     A.querySelectorAll('[data-mod]').forEach((b) => b.onclick = () => {
       const o = r.operations[+b.dataset.mod], v = {};
-      ['date', 'station', 'litres', 'prix', 'montant', 'carte', 'compteur'].forEach((k) => { if (o[k] != null && o[k] !== '') v[k] = String(o[k]); });
+      ['date', 'station', 'litres', 'prix', 'montant', 'compteur'].forEach((k) => { if (o[k] != null && o[k] !== '') v[k] = String(o[k]); });
       if (o.solde_lu !== '' && o.solde_lu != null) v.solde = String(o.solde_lu);
       saisie = { id: o.id, mois: r.mois, type: o.type, ticket: null, compteur: null, valeurs: v, ia: null };
       formulaire();

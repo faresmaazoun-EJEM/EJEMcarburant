@@ -35,7 +35,7 @@ var TYPES = ['Carburant', 'Autre', 'Vidange'];
 /** Statuts qui sortent une opération de tous les calculs (conso, dépense, score, compteur, solde). */
 var EXCLUS = ['Rejeté', 'Annulé'];
 function compte_(r) { return EXCLUS.indexOf(r.statut) < 0; }
-var CHAMPS_OP = ['date', 'type', 'station', 'litres', 'prix', 'montant', 'carte', 'compteur', 'solde_lu'];
+var CHAMPS_OP = ['date', 'type', 'station', 'litres', 'prix', 'montant', 'compteur', 'solde_lu'];
 /** Documents envoyés par le chauffeur : les 3 du véhicule (le chariot n'a que l'assurance) et son permis. */
 var DOCS = [
   { k: 'visite', nom: 'Visite technique', champ: 'doc_visite', chariot: false },
@@ -169,7 +169,7 @@ function accueil_(q) {
 
 var CONSIGNE_IA = 'Tu lis deux photos : 1) un ticket de station TotalEnergies (Tunisie), 2) le compteur du véhicule. ' +
   'Réponds uniquement en JSON avec ces clés : date (AAAA-MM-JJ), station (texte), litres (nombre), prix (prix au litre, nombre), ' +
-  'montant (TTC en dinars, nombre à 3 décimales), carte (4 derniers chiffres de la carte), solde (solde restant de la carte, nombre), ' +
+  'montant (TTC en dinars, nombre à 3 décimales), solde (solde restant de la carte, nombre), ' +
   'compteur (nombre entier lu sur le compteur). Mets null pour ce que tu ne lis pas avec certitude. N\'invente rien.';
 
 function lire_(q) {
@@ -234,7 +234,7 @@ function valeursOp_(x, type) {
   return {
     type: type, date: x.date, station: String(x.station || '').slice(0, 80),
     litres: type === 'Carburant' ? num_(x.litres) : 0, prix: type === 'Carburant' ? num_(x.prix) : 0, montant: num_(x.montant),
-    carte: String(x.carte || '').replace(/\D/g, '').slice(-4), compteur: num_(x.compteur),
+    compteur: num_(x.compteur),
     solde_lu: solde === '' || solde == null ? '' : num_(solde)
   };
 }
@@ -287,7 +287,7 @@ function enregistrer_(q) {
 
   ajouter_('Pleins', {
     id: id, envoye_le: new Date().toISOString(), date: p.date, mois: mois, vehicule_id: v.id, chauffeur_email: s.c.email,
-    type: p.type, station: p.station, litres: p.litres, prix: p.prix, montant: p.montant, carte: p.carte, compteur: p.compteur,
+    type: p.type, station: p.station, litres: p.litres, prix: p.prix, montant: p.montant, carte: '', compteur: p.compteur,
     solde_lu: p.solde_lu, ia: JSON.stringify(ia), corrige: corrige ? 'oui' : 'non', statut: statut, alertes: alertes.join(' | '),
     photo_ticket: fTicket.getId(), photo_compteur: fCompteur.getId(), motif: '', envoye_odoo: '', effets: JSON.stringify(effets), historique: ''
   });
@@ -558,7 +558,7 @@ function mailAction_(c, v, action, lignes, pieces, copie, rouge) {
 function mailOperation_(c, v, p, statut, alertes, ia, pieces) {
   var u = v.unite === 'h' ? ' h' : ' km', champs = [['date', 'Date du ticket', p.date], ['station', p.type === 'Carburant' ? 'Station' : 'Fournisseur', p.station],
     ['montant', 'Montant TTC', p.montant.toFixed(3) + ' DT'], ['compteur', 'Compteur', p.compteur + u]];
-  if (p.type === 'Carburant') champs.push(['litres', 'Litres', p.litres], ['prix', 'Prix au litre', p.prix], ['carte', 'Carte', '…' + p.carte]);
+  if (p.type === 'Carburant') champs.push(['litres', 'Litres', p.litres], ['prix', 'Prix au litre', p.prix]);
   if (p.solde_lu !== '') champs.push(['solde', 'Solde carte', (+p.solde_lu).toFixed(3) + ' DT']);
   // Chiffres lus par l'IA à côté de ceux envoyés quand le chauffeur les a corrigés.
   var lignes = champs.map(function (x) {

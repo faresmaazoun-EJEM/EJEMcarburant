@@ -152,10 +152,16 @@ test('Admin.html : pas de « /* » ni « // » dans un gabarit (HtmlService coup
 test('conso du mois : petit plein juste avant le mois et trou de saisie (cas du Doblo, déc. 2026)', () => {
   const D = [['2026-04', '2026-04-01', 216308, 55.11], ['2026-10', '2026-10-28', 224859, 13.61], ['2026-11', '2026-11-06', 225132, 56.69],
     ['2026-11', '2026-11-28', 226102, 15.87], ['2026-12', '2026-12-07', 226500, 55.33]].map(([mois, date, compteur, litres]) => ({ mois, date, compteur, litres }));
-  assert.equal(L.consoPeriode(D, ['2026-12'], 'km'), 5.2);   // et non 13,9 (55,33 L / 398 km)
+  assert.equal(L.consoPeriode(D, ['2026-12'], 'km'), 7.8);   // sur 1 641 km (et non 13,9 = 55,33 L / 398 km)
   assert.equal(L.consoPeriode(D, ['2026-10'], 'km'), null);  // 7 mois sans saisie avant : pas de conso (et non 0,2)
   assert.equal(L.consoPeriode(D, ['2026-11'], 'km'), 5.8);
   assert.equal(L.consoPeriode(D, ['2026-09'], 'km'), null);
-  const s = L.score(L.consoPeriode(D, ['2026-12'], 'km'), 6, 0, 122, 150, 0);
+  const s = L.score(L.consoPeriode(D, ['2026-11'], 'km'), 6, 0, 122, 150, 0);
   assert.equal(s, 100);
+});
+
+test('conso du mois sur 1 500 km : plein partiel carte vide (cas du Ducato, déc. 2026)', () => {
+  const D = [['2026-11', '2026-11-14', 224158, 45.35], ['2026-11', '2026-11-26', 224942, 10.88], ['2026-11', '2026-11-30', 225209, 45.35],
+    ['2026-12', '2026-12-07', 225688, 68.05]].map(([mois, date, compteur, litres]) => ({ mois, date, compteur, litres }));
+  assert.equal(L.consoPeriode(D, ['2026-12'], 'km'), 8.1);   // et non 15,2 (113,4 L / 746 km)
 });
