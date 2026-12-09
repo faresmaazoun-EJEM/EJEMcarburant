@@ -1,5 +1,5 @@
 {
   "name": "ejem-carburant",
   "private": true,
-  "scripts": { "test": "node --test tests/*.test.js" }
+  "scripts": { "test": "node --test tests/*.test.js primes/tests/*.test.js" }
 }
