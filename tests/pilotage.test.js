@@ -6,7 +6,7 @@ const google = require('./google-simule.js');
 function preparer(g) {
   g.installer();
   g.ajouter_('Vehicules', { id: '3', nom: 'Iveco Daily', immat: '4212 TU 240', type: 'camion', unite: 'km', compteur: '116119', objectif: '14.5',
-    solde_desire: '1500', vid_intervalle: '10000', vid_compteur: '100000', doc_assurance: '2026-11-28', doc_visite: '2027-05-01', chauffeur_email: 'nidhal@ejem.tn', statut: 'Actif' });
+    solde_desire: '1500', solde: '842.25', solde_date: '2026-12-04', vid_intervalle: '10000', vid_compteur: '100000', doc_assurance: '2026-11-28', doc_visite: '2027-05-01', chauffeur_email: 'nidhal@ejem.tn', statut: 'Actif' });
   g.ajouter_('Vehicules', { id: '9', nom: 'Ancien', immat: '1 TU 1', type: 'camion', unite: 'km', statut: 'Retiré' });
   g.ajouter_('Chauffeurs', { email: 'nidhal@ejem.tn', prenom: 'Nidhal', nom: 'Z', vehicule_id: '3', statut: 'Actif', permis_exp: '2030-01-01' });
   const plein = (id, date, compteur, litres, montant, statut) => g.ajouter_('Pleins', { id, envoye_le: date, date, mois: date.slice(0, 7), vehicule_id: '3',
@@ -32,6 +32,7 @@ test('pilotage : 6 KPI par véhicule actif, objectif et budget, alertes ouvertes
   assert.equal(r.vehicules.length, 1, 'véhicule retiré exclu');
   const v = r.vehicules[0];
   assert.deepEqual([v.id, v.unite, v.objectif, v.budget, v.depense, v.km], ['3', 'km', 14.5, 1500, 134.5, 1119]);
+  assert.deepEqual([v.solde, v.soldeDate], [842.25, '2026-12-04'], 'dernier solde carte connu');
   assert.equal(typeof v.score, 'number');
   // 1 plein à vérifier + vidange dépassée (116119 > 110000) + assurance échue
   assert.equal(v.alertes, 3);
