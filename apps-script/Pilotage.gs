@@ -45,6 +45,7 @@ function kpiVehicule_(v, pleins, mois, auj, chauffeurs) {
     conso: st.conso || null, objectif: +v.objectif || null,
     depense: st.montant, budget: +v.solde_desire || null,
     km: st.km,
+    solde: v.solde !== '' && v.solde != null ? +v.solde : null, soldeDate: v.solde_date ? fmt_(v.solde_date) : '',
     score: v.type === 'chariot' ? null : score(st.conso, +v.objectif, st.anomalies, st.montant, +v.solde_desire, st.retards),
     alertes: aVerifier + vidange + echus
   };
