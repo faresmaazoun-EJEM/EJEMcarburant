@@ -13,8 +13,11 @@
   /** Appel au serveur Apps Script (texte brut = pas de pré-requête CORS). */
   async function api(action, q = {}) {
     if (!window.API_URL) throw new Error('Serveur non configuré : prévenir l\'administrateur');
-    const r = await fetch(window.API_URL, { method: 'POST', body: JSON.stringify({ action, jeton, ...q }) });
-    const j = await r.json();
+    let j;
+    try {
+      const r = await fetch(window.API_URL, { method: 'POST', body: JSON.stringify({ action, jeton, ...q }) });
+      j = await r.json();
+    } catch (e) { const x = new Error('Pas de réseau'); x.horsLigne = true; throw x; }
     if (!j.ok) {
       if (j.erreur === 'SESSION') { jeton = null; stock.set('jeton', null); login(); throw new Error('Session expirée : reconnecte-toi'); }
       throw new Error(j.erreur);
@@ -71,8 +74,17 @@
 
   /* ---------- Accueil ---------- */
   async function accueil(recharger) {
+    let horsLigne = false;
     if (recharger || !data) {
-      try { data = await attendre('Chargement…', () => api('accueil')); } catch (e) { if (jeton) { A.innerHTML = `<div class="c" style="margin:20px">${esc(e.message)}</div>`; } return; }
+      try {
+        data = await attendre('Chargement…', () => api('accueil'));
+        // Copie (sans la photo du véhicule) pour ouvrir l'appli sans réseau.
+        stock.set('donnees', JSON.stringify({ mail, data: { ...data, vehicule: { ...data.vehicule, photo: null } } }));
+      } catch (e) {
+        let c = null; try { c = JSON.parse(stock.get('donnees') || 'null'); } catch { }
+        if (e.horsLigne && c && c.mail === mail) { data = c.data; horsLigne = true; }
+        else { if (jeton) { A.innerHTML = `<div class="c" style="margin:20px">${esc(e.message)}</div>`; } return; }
+      }
     }
     const v = data.vehicule, vd = data.vidange, m = data.mois, ch = v.type === 'chariot', u = ch ? 'h' : 'km';
     const photo = v.photo ? `<div class="c photo"><img src="${v.photo}" alt="${esc(v.nom)}"></div>` : '';
@@ -87,15 +99,18 @@
     const docs = `<div class="c"><h3>Mon ${ch ? 'chariot' : 'camion'}</h3><div class="doc">${data.docs.map((d) => `<span>${esc(d.nom)}</span><span class="pill ${d.etat === 'avalider' ? 'info' : d.jours < 0 ? 'bad' : d.jours <= 30 ? 'warn' : 'ok'}">${d.etat === 'avalider' ? 'à valider' : d.jours < 0 ? 'échue' : d.jours + ' j'}</span>`).join('')}<span>Prochaine vidange</span><span class="pill ${vd.etat}">${nf(vd.prochaine)} ${u}</span></div></div>`;
     const h = data.hist.filter((x) => x.conso != null), mx = Math.max(v.objectif, ...h.map((x) => x.conso)) * 1.15;
     const graph = ch || !h.length ? '' : `<div class="c"><h3>Mes L/100 km sur 6 mois</h3><div class="chart"><i class="obj" style="bottom:${v.objectif / mx * 92}px"></i>${data.hist.map((x) => `<div>${x.conso == null ? '' : `<b style="font-size:11px;color:var(--ink)">${nf(x.conso, 1)}</b><span style="height:${x.conso / mx * 92}px;${x.conso > v.objectif ? 'background:var(--warn)' : ''}"></span>`}${MOIS[+x.mois.slice(5, 7) - 1]}</div>`).join('')}</div><div class="mut">Ligne rouge : objectif</div></div>`;
-    cadre('a', prof + photo + vid + sc + carte + budget + conso + act + docs + graph);
+    const hl = horsLigne ? '<div class="alert warn">📵 Pas de réseau : chiffres du dernier chargement. Tu peux quand même préparer un plein.</div>' : '';
+    cadre('a', hl + bandeauAttente() + prof + photo + vid + sc + carte + budget + conso + act + docs + graph);
     const lien = document.getElementById('vers-docs'); if (lien) lien.onclick = () => documents();
+    A.querySelectorAll('[data-att]').forEach((b) => b.onclick = () => reprendre(b.dataset.att));
+    if (!horsLigne) vider();
   }
 
   /* ---------- Nouveau plein ---------- */
-  const F = [['date', 'Date du ticket', 'date'], ['station', 'Station', 'text'], ['litres', 'Litres', 'decimal'], ['prix', 'Prix au litre', 'decimal'], ['montant', 'Montant TTC (DT)', 'decimal'], ['solde', 'Solde restant carte', 'decimal'], ['compteur', 'Compteur', 'numeric']];
+  const F = [['date', 'Date du ticket', 'date'], ['heure', 'Heure du ticket', 'time'], ['station', 'Station', 'text'], ['litres', 'Litres', 'decimal'], ['prix', 'Prix au litre', 'decimal'], ['montant', 'Montant TTC (DT)', 'decimal'], ['solde', 'Solde restant carte', 'decimal'], ['compteur', 'Compteur', 'numeric']];
   let saisie = null;
   function nouveau() {
-    saisie = { type: 'Carburant', ticket: null, compteur: null, valeurs: { date: new Date().toLocaleDateString('sv-SE') }, ia: null };
+    saisie = { type: 'Carburant', ticket: null, compteur: null, valeurs: { date: new Date().toLocaleDateString('sv-SE') }, ia: null, src: {}, emp: {} };
     formulaire();
   }
   function champs() {
@@ -108,51 +123,152 @@
   function formulaire(msg = '', pb = []) {
     const s = saisie, t = s.type, photo1 = t === 'Vidange' ? 'Photo de la facture' : 'Photo du ticket';
     const modif = s.id ? 'Touche pour remplacer (facultatif)' : 'Touche pour photographier';
-    const shot = (k, l) => `<label class="shot ${s[k] ? 'done' : ''}">${s[k] ? `<img src="data:image/jpeg;base64,${s[k]}" alt="">` : '<span style="font-size:28px">📷</span>'}<span><b>${l}</b><br><span class="mut">${s[k] ? 'Touche pour reprendre' : modif}</span></span><input type="file" accept="image/*" capture="environment" data-shot="${k}"></label>`;
+    // Deux boutons : l'appareil photo (gros, par défaut) et la galerie du téléphone (petit). La source est notée sur le plein.
+    const shot = (k, l) => `<div class="shotg"><label class="shot ${s[k] ? 'done' : ''}">${s[k] ? `<img src="data:image/jpeg;base64,${s[k]}" alt="">` : '<span style="font-size:28px">📷</span>'}<span><b>${l}</b><br><span class="mut">${s[k] ? 'Touche pour reprendre' + (s.src[k] === 'Galerie' ? ' · 🖼️ galerie' : '') : modif}</span></span><input type="file" accept="image/*" capture="environment" data-shot="${k}"></label><label class="gal"><i>🖼️</i>Galerie<input type="file" accept="image/*" data-gal="${k}"></label></div>`;
+    const sansReseau = !navigator.onLine && !s.id;
     const corr = pb.filter((e) => e.propose != null);
     cadre('p', `${s.id ? '<div class="alert warn">Correction d\'un ticket déjà envoyé : il repassera « à vérifier ».</div>' : ''}<div class="seg">${['Carburant', 'Autre', 'Vidange'].map((x) => `<button data-ty="${x}" class="${x === t ? 'on' : ''}">${x === 'Autre' ? 'Autre achat' : x}</button>`).join('')}</div>
       ${shot('ticket', photo1)}${shot('compteur', 'Photo du compteur')}
       <button class="btn sec" id="lire" ${s.ticket ? '' : 'disabled'}>Lire les photos automatiquement</button>
-      <div class="c" style="margin-top:12px"><h3>${s.ia ? 'Lu par l\'IA : vérifie et corrige si besoin' : 'Chiffres du ticket'}</h3><div class="f">${champs().map(([k, l, m]) => `<label style="${k === 'date' || k === 'station' ? 'grid-column:1/-1' : ''}">${l}<input data-v="${k}" ${m === 'date' ? 'type="date"' : `inputmode="${m}"`} class="${s.ia && s.ia[k] != null ? 'ia' : ''}" value="${esc(s.valeurs[k] ?? '')}">${m === 'decimal' || m === 'numeric' ? `<small data-n="${k}">${lu(s.valeurs[k])}</small>` : ''}</label>`).join('')}</div></div>
+      <div class="c" style="margin-top:12px"><h3>${s.ia ? 'Lu par l\'IA : vérifie et corrige si besoin' : 'Chiffres du ticket'}</h3><div class="f">${champs().map(([k, l, m]) => `<label style="${(k === 'date' && t !== 'Carburant') || k === 'station' ? 'grid-column:1/-1' : ''}">${l}<input data-v="${k}" ${m === 'date' || m === 'time' ? `type="${m}"` : `inputmode="${m}"`} class="${s.ia && s.ia[k] != null ? 'ia' : ''}" value="${esc(s.valeurs[k] ?? '')}">${m === 'decimal' || m === 'numeric' ? `<small data-n="${k}">${lu(s.valeurs[k])}</small>` : ''}</label>`).join('')}</div></div>
       ${pb.map((e) => `<div class="alert bad">${esc(e.texte)}</div>`).join('')}${corr.length ? '<button class="btn sec" id="corr">Appliquer les corrections proposées</button>' : ''}
       <div class="err">${esc(msg)}</div>
-      <button class="btn" id="env">${s.id ? 'Enregistrer la correction' : 'Envoyer'}</button>${s.id ? '<button class="btn lite" id="abandon">Laisser le ticket tel quel</button>' : ''}`);
+      ${sansReseau ? '<div class="alert warn">📵 Pas de réseau : remplis les chiffres et touche Envoyer, le plein partira tout seul au retour du réseau. Sinon, garde-le pour plus tard.</div>' : ''}
+      <button class="btn" id="env">${s.id ? 'Enregistrer la correction' : 'Envoyer'}</button>${sansReseau && (s.ticket || s.compteur) ? '<button class="btn lite" id="garder">Garder pour plus tard</button>' : ''}${s.id ? '<button class="btn lite" id="abandon">Laisser le ticket tel quel</button>' : ''}`);
     if (corr.length) document.getElementById('corr').onclick = () => { corr.forEach((e) => { s.valeurs[e.champ] = String(e.propose); }); formulaire(); };
     if (s.id) document.getElementById('abandon').onclick = () => historique(s.mois);
     A.querySelectorAll('[data-ty]').forEach((b) => b.onclick = () => { s.type = b.dataset.ty; formulaire(); });
-    A.querySelectorAll('[data-shot]').forEach((i) => i.onchange = async () => { if (i.files[0]) { s[i.dataset.shot] = await compresser(i.files[0]); formulaire(); } });
+    const prendre = async (k, f, src) => { s[k] = await compresser(f); s.src[k] = src; s.emp[k] = await empreinte(f); formulaire(); };
+    A.querySelectorAll('[data-shot]').forEach((i) => i.onchange = () => { if (i.files[0]) prendre(i.dataset.shot, i.files[0], 'Photo'); });
+    A.querySelectorAll('[data-gal]').forEach((i) => i.onchange = () => { if (i.files[0]) prendre(i.dataset.gal, i.files[0], 'Galerie'); });
+    const g = document.getElementById('garder'); if (g) g.onclick = () => mettreEnAttente(true);
     A.querySelectorAll('[data-v]').forEach((i) => i.oninput = () => { s.valeurs[i.dataset.v] = i.value; const n = A.querySelector(`[data-n="${i.dataset.v}"]`); if (n) n.textContent = lu(i.value); });
     document.getElementById('lire').onclick = async () => {
       try {
         const r = await attendre('Lecture des photos…', () => api('lire', { ticket: s.ticket, compteur: s.compteur }));
         s.ia = r.lu;
+        if (r.lu.heure != null) { const h = /^(\d{1,2})[:hH.](\d{2})/.exec(String(r.lu.heure)); r.lu.heure = h ? h[1].padStart(2, '0') + ':' + h[2] : null; }
         Object.keys(r.lu).forEach((k) => { if (r.lu[k] != null && r.lu[k] !== '') s.valeurs[k] = String(r.lu[k]); });
         formulaire();
-      } catch (e) { formulaire(e.message); }
+      } catch (e) { formulaire(e.horsLigne ? 'Pas de réseau : saisis les chiffres à la main, ou garde le plein pour plus tard.' : e.message); }
     };
     document.getElementById('env').onclick = envoyer;
   }
   /** Contrôle d'abord (chiffres impossibles, doublon), puis envoi ou correction. */
   async function envoyer(remplace) {
-    const s = saisie, manque = champs().filter(([k]) => !['station', 'solde'].includes(k) && !String(s.valeurs[k] ?? '').trim()).map(([, l]) => l);
+    const s = saisie, manque = champs().filter(([k]) => !['station', 'solde', 'heure'].includes(k) && !String(s.valeurs[k] ?? '').trim()).map(([, l]) => l);
     if (!s.id && (!s.ticket || !s.compteur)) return formulaire('Les deux photos sont obligatoires.');
     if (manque.length) return formulaire('À remplir : ' + manque.join(', '));
+    if (!s.id && !navigator.onLine) return mettreEnAttente(false);
     try {
       if (typeof remplace !== 'string') {
-        const c = await attendre('Vérification…', () => api('controler', { type: s.type, valeurs: s.valeurs, id: s.id }));
+        const c = await attendre('Vérification…', () => api('controler', { type: s.type, valeurs: s.valeurs, id: s.id, empreintes: s.emp }));
         if (c.problemes.length) return formulaire('Corrige les chiffres puis renvoie.', c.problemes);
         if (c.doublon) {
           if (!confirm(`Ce ticket a déjà été envoyé (${nf(c.doublon.montant, 3)} DT, ${c.doublon.statut}). Le remplacer par celui-ci ?`)) return formulaire('Ticket non envoyé : il existe déjà.');
           remplace = c.doublon.id;
         }
       }
-      const q = { id: s.id, type: s.type, valeurs: s.valeurs, ia: s.ia, ticket: s.ticket, compteurPhoto: s.compteur, remplace: typeof remplace === 'string' ? remplace : undefined };
+      const q = { id: s.id, type: s.type, valeurs: s.valeurs, ia: s.ia, ticket: s.ticket, compteurPhoto: s.compteur, sources: s.src, empreintes: s.emp, remplace: typeof remplace === 'string' ? remplace : undefined };
       const r = await attendre('Envoi…', () => api(s.id ? 'modifier' : 'enregistrer', q));
-      cadre('p', `<div class="c" style="text-align:center;padding:24px"><div style="font-size:44px">${r.statut === 'Validé' ? '✅' : '🔎'}</div><h2 style="margin:6px 0">${s.id ? 'Correction enregistrée, à vérifier' : r.statut === 'Validé' ? 'Enregistré' : 'Enregistré, à vérifier'}</h2>
+      if (s.att) majAttente(s.att, null);
+      cadre('p', `<div class="c" style="text-align:center;padding:24px"><div class="bravo"><img class="mascotte" src="icon-192.png" alt=""><span class="coche">${r.statut === 'Validé' ? '✓' : '🔎'}</span></div><h2 style="margin:6px 0">${s.id ? 'Correction enregistrée, à vérifier' : r.statut === 'Validé' ? 'Enregistré' : 'Enregistré, à vérifier'}</h2>
         ${r.alertes.length ? `<p class="mut">L'administrateur va regarder :</p>${r.alertes.map((a) => `<div class="alert warn" style="text-align:left">${esc(a)}</div>`).join('')}` : '<p class="mut">Tu reçois une copie par e-mail.</p>'}
         <button class="btn" id="ok">Retour au tableau de bord</button></div>`);
       document.getElementById('ok').onclick = () => accueil(true);
-    } catch (e) { formulaire(e.message === 'DOUBLON' ? 'Ce ticket existe déjà.' : e.message); }
+      victoire();
+    } catch (e) {
+      if (e.horsLigne && !s.id) return mettreEnAttente(false);
+      formulaire(e.message === 'DOUBLON' ? 'Ce ticket existe déjà.' : e.horsLigne ? 'Pas de réseau : réessaie plus tard.' : e.message);
+    }
+  }
+
+  /* ---------- Envoi sans réseau : pleins gardés sur le téléphone, envoyés tout seuls au retour du réseau ---------- */
+  const attente = () => { try { return JSON.parse(stock.get('attente') || '[]'); } catch { return []; } };
+  const ecrireAttente = (l) => { try { localStorage.setItem('attente', JSON.stringify(l)); return true; } catch { return false; } };
+  /** Change (ou retire, champs = null) un plein en attente. */
+  function majAttente(cle, champs) {
+    const l = attente(), i = l.findIndex((x) => x.cle === cle);
+    if (i < 0) return;
+    if (champs) Object.assign(l[i], champs); else l.splice(i, 1);
+    ecrireAttente(l);
+  }
+  /** Garde le plein en cours sur le téléphone : à envoyer tout seul (chiffres remplis) ou brouillon à terminer. */
+  function mettreEnAttente(brouillon) {
+    const s = saisie, l = attente().filter((x) => x.cle !== s.att);
+    l.push({ cle: s.att || Date.now().toString(36), mail, type: s.type, valeurs: s.valeurs, ia: s.ia, ticket: s.ticket, compteur: s.compteur, src: s.src, emp: s.emp, brouillon: !!brouillon, erreur: '' });
+    if (!ecrireAttente(l)) return formulaire('Mémoire du téléphone pleine : envoie d\'abord les pleins en attente.');
+    cadre('p', `<div class="c" style="text-align:center;padding:24px"><div style="font-size:44px">⏳</div><h2 style="margin:6px 0">${brouillon ? 'Plein gardé pour plus tard' : 'En attente d\'envoi'}</h2>
+      <p class="mut">${brouillon ? 'Tes photos sont gardées. Termine-le depuis l\'accueil quand tu auras du réseau.' : 'Pas de réseau : il partira tout seul dès que le réseau revient, l\'appli ouverte.'}</p>
+      <button class="btn" id="ok">Retour au tableau de bord</button></div>`);
+    document.getElementById('ok').onclick = () => accueil();
+  }
+  /** Rouvre un plein gardé (brouillon ou refusé par le serveur) dans le formulaire. */
+  function reprendre(cle) {
+    const x = attente().find((y) => y.cle === cle);
+    if (!x) return accueil();
+    saisie = { att: x.cle, type: x.type, ticket: x.ticket, compteur: x.compteur, valeurs: x.valeurs, ia: x.ia, src: x.src || {}, emp: x.emp || {} };
+    formulaire(x.erreur || '');
+  }
+  function bandeauAttente() {
+    const l = attente().filter((x) => x.mail === mail), auto = l.filter((x) => !x.brouillon && !x.erreur).length;
+    if (!l.length) return '';
+    return `<div id="attente">${auto ? `<div class="alert warn">⏳ En attente d'envoi : ${auto} plein${auto > 1 ? 's' : ''}. ${navigator.onLine ? 'Envoi en cours…' : 'Envoi dès que le réseau revient.'}</div>` : ''}
+      ${l.filter((x) => x.brouillon || x.erreur).map((x) => `<div class="alert ${x.erreur ? 'bad' : 'warn'}" data-att="${esc(x.cle)}" style="cursor:pointer">✏️ ${esc(x.type)} du ${fd(x.valeurs.date)} à terminer${x.erreur ? ' : ' + esc(x.erreur) : ''}. Touche ici.</div>`).join('')}</div>`;
+  }
+  let envoiEnCours = false;
+  /** Envoie les pleins en attente ; un refus du serveur (doublon, chiffres) les rend au chauffeur à corriger. */
+  async function vider() {
+    if (envoiEnCours || !jeton || !navigator.onLine) return;
+    const l = attente().filter((x) => x.mail === mail && !x.brouillon && !x.erreur);
+    if (!l.length) return;
+    envoiEnCours = true; let change = false;
+    try {
+      for (const x of l) {
+        try {
+          await api('enregistrer', { type: x.type, valeurs: x.valeurs, ia: x.ia, ticket: x.ticket, compteurPhoto: x.compteur, sources: x.src, empreintes: x.emp });
+          majAttente(x.cle, null); change = true; victoire();
+        } catch (e) {
+          if (e.horsLigne) break;
+          majAttente(x.cle, { erreur: e.message === 'DOUBLON' ? 'un ticket avec la même date et le même compteur existe déjà' : e.message }); change = true;
+        }
+      }
+    } finally { envoiEnCours = false; }
+    // Sur l'accueil : chiffres et bandeau à jour.
+    if (change && document.getElementById('attente')) accueil(true);
+  }
+  window.addEventListener('online', () => vider());
+  setInterval(() => vider(), 60000);
+
+  /**
+   * Fin d'envoi réussie : petite fête aux couleurs de l'icône (mascotte qui saute, pluie de gouttes de carburant,
+   * jingle 8 bits joué par le téléphone, sans fichier son, et petite vibration).
+   */
+  let audio = null;
+  function victoire() {
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      audio.resume();
+      const t = audio.currentTime;
+      [[523.25, 0], [659.25, 0.1], [783.99, 0.2], [1046.5, 0.3], [783.99, 0.45], [1046.5, 0.56]].forEach(([f, d], i) => {
+        const o = audio.createOscillator(), g = audio.createGain(), fin = d + (i === 5 ? 0.5 : 0.12);
+        o.type = 'square'; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t + d); g.gain.exponentialRampToValueAtTime(0.1, t + d + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + fin);
+        o.connect(g).connect(audio.destination); o.start(t + d); o.stop(t + fin + 0.05);
+      });
+    } catch { }
+    try { if (navigator.vibrate) navigator.vibrate([40, 30, 40, 30, 120]); } catch { }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const z = document.createElement('div'), C = ['#e0694f', '#2a8c99', '#f0a830', '#1f3a5f'];
+    z.className = 'fete';
+    z.innerHTML = Array.from({ length: 30 }, (_, i) => `<span style="left:${Math.random() * 96}%;animation-delay:${(Math.random() * 0.7).toFixed(2)}s;animation-duration:${(1.4 + Math.random()).toFixed(2)}s"><i style="background:${C[i % 4]};width:${10 + Math.round(Math.random() * 10)}px"></i></span>`).join('');
+    document.body.append(z);
+    setTimeout(() => z.remove(), 3200);
+  }
+
+  /** Empreinte SHA-256 du fichier d'origine (avant réduction) : le même fichier renvoyé est reconnu par le serveur. */
+  async function empreinte(f) {
+    try { const h = await crypto.subtle.digest('SHA-256', await f.arrayBuffer()); return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join(''); } catch { return ''; }
   }
   /** Photo réduite à 1600 px en JPEG : envoi rapide même en 3G. */
   async function compresser(f) {
@@ -236,9 +352,9 @@
     A.querySelectorAll('[data-m]').forEach((t) => t.onclick = () => historique(t.dataset.m));
     A.querySelectorAll('[data-mod]').forEach((b) => b.onclick = () => {
       const o = r.operations[+b.dataset.mod], v = {};
-      ['date', 'station', 'litres', 'prix', 'montant', 'compteur'].forEach((k) => { if (o[k] != null && o[k] !== '') v[k] = String(o[k]); });
+      ['date', 'heure', 'station', 'litres', 'prix', 'montant', 'compteur'].forEach((k) => { if (o[k] != null && o[k] !== '') v[k] = String(o[k]); });
       if (o.solde_lu !== '' && o.solde_lu != null) v.solde = String(o.solde_lu);
-      saisie = { id: o.id, mois: r.mois, type: o.type, ticket: null, compteur: null, valeurs: v, ia: null };
+      saisie = { id: o.id, mois: r.mois, type: o.type, ticket: null, compteur: null, valeurs: v, ia: null, src: {}, emp: {} };
       formulaire();
     });
     A.querySelectorAll('[data-ann]').forEach((b) => b.onclick = async () => {

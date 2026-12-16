@@ -105,6 +105,14 @@ function rendre() {
   ({ v: vehicules, c: chauffeurs, a: aVerifier, h: historique, t: tableau, r: recharges, p: parametres })[onglet]();
 }
 const compte = (p) => !['Rejeté', 'Annulé'].includes(p.statut);
+/** Étiquette « 📷 Photo » ou « 🖼️ Galerie » d'une opération envoyée par l'appli (rien pour les anciennes). */
+function source(p) {
+  let s = {}; try { s = JSON.parse(p.source || '{}') || {}; } catch (e) { }
+  const v = [s.ticket, s.compteur].filter(Boolean);
+  if (!v.length) return '';
+  const g = [['ticket', 'ticket'], ['compteur', 'compteur']].filter(([k]) => s[k] === 'Galerie').map(([, l]) => l);
+  return g.length ? `<span class="pill" title="Photo choisie dans la galerie du téléphone">🖼️ Galerie${g.length < v.length ? ' (' + g.join(', ') + ')' : ''}</span>` : '<span class="pill" title="Photo prise avec l\'appareil photo de l\'appli">📷 Photo</span>';
+}
 const CHAMPS = [['date', 'Date'], ['station', 'Station'], ['litres', 'Litres'], ['prix', 'Prix au litre'], ['montant', 'Montant TTC'], ['compteur', 'Compteur'], ['solde_lu', 'Solde lu']];
 const conducteur = (v) => D.chauffeurs.find((c) => c.email === v.chauffeur_email && c.statut === 'Actif');
 const vehiculeDe = (id) => D.vehicules.find((v) => String(v.id) === String(id));
@@ -262,7 +270,7 @@ async function aVerifier() {
   $('page').innerHTML = `<div class="cp"><h1>À vérifier</h1><span class="mut">Les pleins sans anomalie sont déjà validés.</span></div>
   <div class="wrap">${bandeau()}${docsAV}${!x ? (DV.length ? '' : '<div class="card" style="text-align:center;padding:50px"><div style="font-size:40px">✓</div><h2>Tout est vérifié</h2></div>') : `<h2 style="margin:4px 0 10px">Pleins à vérifier</h2><div class="main">
    <div class="list">${Q.map((p) => { const v = vehiculeDe(p.vehicule_id) || {}; return `<button class="vc ${p === x ? 'on' : ''}" data-a="${p.id}" style="grid-template-columns:1fr"><span><b>${esc(ch(p.chauffeur_email).prenom)}</b> <span class="mut">${fd(p.date)}</span><br><span class="mut">${esc(v.nom || '')} · ${esc(v.immat || '')}</span><span class="pills"><span class="pill warn">${esc(String(p.alertes).split(' | ')[0].slice(0, 40))}</span><b style="margin-left:auto">${nf(p.montant, 3)}</b></span></span></button>`; }).join('')}</div>
-   <div class="card"><h2 style="font-size:20px">${esc(ch(x.chauffeur_email).prenom + ' ' + ch(x.chauffeur_email).nom)}</h2><div class="mut">${esc((vehiculeDe(x.vehicule_id) || {}).nom || '')} · ${esc(x.type)} · envoyé le ${fd(x.envoye_le)}${x.corrige === 'oui' ? ' · <b>chiffres corrigés à la main</b>' : ''}</div>
+   <div class="card"><h2 style="font-size:20px">${esc(ch(x.chauffeur_email).prenom + ' ' + ch(x.chauffeur_email).nom)}</h2><div class="mut">${esc((vehiculeDe(x.vehicule_id) || {}).nom || '')} · ${esc(x.type)}${x.heure ? ' · ticket de ' + esc(x.heure) : ''} · envoyé le ${fd(x.envoye_le)} ${source(x)}${x.corrige === 'oui' ? ' · <b>chiffres corrigés à la main</b>' : ''}</div>
     ${String(x.alertes).split(' | ').map((a) => `<div class="msg warn" style="margin:8px 0 0">! ${esc(a)}</div>`).join('')}
     <div class="big2">${photos[x.id] ? `<img src="${photos[x.id].ticket}" alt="Ticket"><img src="${photos[x.id].compteur}" alt="Compteur">` : '<div class="mut">Chargement des photos…</div>'}</div>
     <div class="tw"><table><thead><tr><th>Champ</th><th>Lu par l'IA</th><th>Envoyé par le chauffeur</th><th>Retenu</th></tr></thead><tbody>${champs.map(([k, l]) => { const d = ia[k] != null && String(ia[k]) !== String(x[k]) && +ia[k] !== +x[k];
@@ -311,7 +319,7 @@ async function historique() {
    ${L.map((p) => { const v = vehiculeDe(p.vehicule_id) || {}, c = ch(p.chauffeur_email), odoo = String(p.id).startsWith('odoo-'), estime = odoo && /estim/.test(p.ia || '');
   let note = ''; try { note = JSON.parse(p.ia || '{}').note || ''; } catch (e) { }
      return `<tr data-h="${esc(p.id)}" class="${compte(p) ? '' : 'barre'}" style="cursor:pointer${p === x ? ';background:var(--bg)' : ''}"><td>${fd(p.date)}</td><td>${esc(v.nom || '')}</td><td>${esc(c ? c.prenom : '–')}</td><td>${esc(p.type)}</td><td>${nf(p.litres, 1)}${estime ? '*' : ''}</td><td>${nf(p.montant, 3)}</td><td>${nf(p.compteur)}</td>
-      <td><span class="pill ${p.statut === 'Validé' ? 'ok' : !compte(p) ? 'bad' : 'warn'}">${esc(p.statut)}</span></td><td class="mut">${odoo ? (String(p.id).startsWith('odoo-t') ? 'Ticket ICS' : 'Odoo Parc auto') : 'Appli'}</td></tr>
+      <td><span class="pill ${p.statut === 'Validé' ? 'ok' : !compte(p) ? 'bad' : 'warn'}">${esc(p.statut)}</span></td><td class="mut">${odoo ? (String(p.id).startsWith('odoo-t') ? 'Ticket ICS' : 'Odoo Parc auto') : 'Appli ' + source(p)}</td></tr>
       ${p === x ? `<tr><td colspan="9"><div class="big2">${photos[p.id] ? (photos[p.id].ticket || photos[p.id].compteur ? `${photos[p.id].ticket ? `<img src="${photos[p.id].ticket}" alt="Ticket">` : ''}${photos[p.id].compteur ? `<img src="${photos[p.id].compteur}" alt="Compteur">` : ''}` : '<div class="mut">Pas de photo pour cette opération.</div>') : '<div class="mut">Chargement des photos…</div>'}</div>${p.station ? `<div class="mut">${esc(p.station)}</div>` : ''}${note ? `<div class="mut">⚠ ${esc(note)}</div>` : ''}${p.motif ? `<div class="mut">Motif : ${esc(p.motif)}</div>` : ''}${traces(p)}${p.statut === 'Annulé' ? '' : formOp(p)}</td></tr>` : ''}`; }).join('')}
    </tbody></table></div><p class="mut">* litres estimés (montant / 2,205) : pleins de janvier à avril importés d'Odoo, sans ticket. Clique sur une ligne pour voir les photos.</p></div></div>`;
   $('hv').onchange = (e) => { hf.v = e.target.value; historique(); };

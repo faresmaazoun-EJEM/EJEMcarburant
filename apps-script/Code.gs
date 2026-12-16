@@ -15,7 +15,7 @@ var ONGLETS = {
     'permis_cat', 'permis_exp', 'remarque', 'pin'],
   Pleins: ['id', 'envoye_le', 'date', 'mois', 'vehicule_id', 'chauffeur_email', 'type', 'station', 'litres', 'prix',
     'montant', 'carte', 'compteur', 'solde_lu', 'ia', 'corrige', 'statut', 'alertes', 'photo_ticket', 'photo_compteur',
-    'motif', 'envoye_odoo', 'effets', 'historique'],
+    'motif', 'envoye_odoo', 'effets', 'historique', 'heure', 'source', 'empreintes'],
   Recharges: ['date', 'mois', 'vehicule_id', 'carte', 'montant', 'ordre', 'force'],
   Documents: ['id', 'envoye_le', 'type', 'vehicule_id', 'chauffeur_email', 'par', 'date_fin', 'date_ia', 'date_prec', 'categories', 'cat_prec',
     'photo', 'photo2', 'mime', 'statut', 'motif', 'decide_par', 'decide_le'],
@@ -169,7 +169,7 @@ function accueil_(q) {
 /* ---------- Lecture des photos par l'IA ---------- */
 
 var CONSIGNE_IA = 'Tu lis deux photos : 1) un ticket de station TotalEnergies (Tunisie), 2) le compteur du véhicule. ' +
-  'Réponds uniquement en JSON avec ces clés : date (AAAA-MM-JJ), station (texte), litres (nombre), prix (prix au litre, nombre), ' +
+  'Réponds uniquement en JSON avec ces clés : date (AAAA-MM-JJ), heure (HH:MM, heure imprimée sur le ticket), station (texte), litres (nombre), prix (prix au litre, nombre), ' +
   'montant (TTC en dinars, nombre à 3 décimales), solde (solde restant de la carte, nombre), ' +
   'compteur (nombre entier lu sur le compteur). Mets null pour ce que tu ne lis pas avec certitude. N\'invente rien.';
 
@@ -236,8 +236,47 @@ function valeursOp_(x, type) {
     type: type, date: x.date, station: String(x.station || '').slice(0, 80),
     litres: type === 'Carburant' ? num_(x.litres) : 0, prix: type === 'Carburant' ? num_(x.prix) : 0, montant: num_(x.montant),
     compteur: num_(x.compteur),
-    solde_lu: solde === '' || solde == null ? '' : num_(solde)
+    solde_lu: solde === '' || solde == null ? '' : num_(solde),
+    heure: heure_(x.heure)
   };
+}
+/** Heure du ticket « HH:MM » (vide si absente ou illisible). */
+function heure_(h) {
+  var m = /^(\d{1,2})[:hH.](\d{2})/.exec(String(h == null ? '' : h).trim());
+  return m && +m[1] < 24 && +m[2] < 60 ? ('0' + m[1]).slice(-2) + ':' + m[2] : '';
+}
+/** D'où vient chaque photo : « Photo » (appareil photo de l'appli) ou « Galerie ». */
+function sources_(x) {
+  x = x || {}; var o = {};
+  ['ticket', 'compteur'].forEach(function (k) { if (x[k] === 'Photo' || x[k] === 'Galerie') o[k] = x[k]; });
+  return o;
+}
+/** Empreintes (SHA-256 du fichier d'origine, calculées par le téléphone) des photos envoyées. */
+function empreintes_(x) {
+  x = x || {}; var o = {};
+  ['ticket', 'compteur'].forEach(function (k) { if (/^[0-9a-f]{64}$/.test(String(x[k] || ''))) o[k] = String(x[k]); });
+  return o;
+}
+function lireJson_(t) { try { var o = JSON.parse(t || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } }
+
+/**
+ * Ticket déjà envoyé (même fichier photo, ou même ticket lu : même date, même montant et même heure, ou même solde de carte),
+ * quel que soit le véhicule. Les opérations annulées ne comptent pas. Renvoie la ligne trouvée ou null.
+ */
+function dejaEnvoye_(p, emp, sauf) {
+  var e = Object.keys(emp || {}).map(function (k) { return emp[k]; });
+  return lire_onglet_('Pleins').filter(function (r) {
+    if (r.statut === 'Annulé' || r.id === sauf) return false;
+    var re = lireJson_(r.empreintes);
+    if (e.some(function (h) { return re.ticket === h || re.compteur === h; })) return true;
+    if (fmt_(r.date) !== p.date || Math.abs((+r.montant || 0) - p.montant) > 0.0005 || !p.montant) return false;
+    var h = heure_(r.heure);
+    if (p.heure && h) return p.heure === h;
+    return p.solde_lu !== '' && String(r.solde_lu) !== '' && Math.abs(+r.solde_lu - p.solde_lu) < 0.0005;
+  })[0] || null;
+}
+function refusDejaEnvoye_(r) {
+  throw new Error('Ce ticket a déjà été envoyé (' + fmt_(r.date) + ', ' + (+r.montant).toFixed(3) + ' DT). Pour le corriger, passe par Historique › Modifier.');
 }
 function infoVehicule_(v) { return { reservoir: +v.reservoir, objectif: +v.objectif, carte: v.carte, compteur: +v.compteur, unite: v.unite }; }
 
@@ -260,6 +299,8 @@ function verifierOp_(p, v, sauf) {
 /** Contrôle avant envoi, sans photo : chiffres impossibles (avec correction proposée) et doublon. */
 function controler_(q) {
   var s = session_(q), p = valeursOp_(q.valeurs, q.type), r = verifierOp_(p, s.v, q.id || null);
+  var deja = dejaEnvoye_(p, empreintes_(q.empreintes), q.id || null);
+  if (deja) refusDejaEnvoye_(deja);
   return { problemes: r.problemes, doublon: r.doublon ? { id: r.doublon.id, montant: +r.doublon.montant, statut: r.doublon.statut } : null };
 }
 
@@ -268,8 +309,10 @@ function enregistrer_(q) {
   if (!q.ticket || !q.compteurPhoto) throw new Error('Les deux photos sont obligatoires');
   var mois = moisDe(p.date);
   if (moisVerrouille(mois, auj, moisClos_())) throw new Error('Le mois ' + mois + ' est verrouillé : envoie ce ticket à l\'administrateur');
-  var ver = verifierOp_(p, v, null);
+  var ver = verifierOp_(p, v, null), emp = empreintes_(q.empreintes), src = sources_(q.sources);
   if (ver.problemes.length) throw new Error(ver.problemes.map(function (e) { return e.texte; }).join(' · '));
+  var deja = dejaEnvoye_(p, emp, null);
+  if (deja) refusDejaEnvoye_(deja);
   if (ver.doublon) {
     if (q.remplace !== ver.doublon.id) throw new Error('DOUBLON');
     changerOp_(ver.doublon, null, { statut: 'Annulé', motif: 'Remplacé par un nouvel envoi', qui: s.c.email, action: 'remplacé' });
@@ -290,9 +333,10 @@ function enregistrer_(q) {
     id: id, envoye_le: new Date().toISOString(), date: p.date, mois: mois, vehicule_id: v.id, chauffeur_email: s.c.email,
     type: p.type, station: p.station, litres: p.litres, prix: p.prix, montant: p.montant, carte: '', compteur: p.compteur,
     solde_lu: p.solde_lu, ia: JSON.stringify(ia), corrige: corrige ? 'oui' : 'non', statut: statut, alertes: alertes.join(' | '),
-    photo_ticket: fTicket.getId(), photo_compteur: fCompteur.getId(), motif: '', envoye_odoo: '', effets: JSON.stringify(effets), historique: ''
+    photo_ticket: fTicket.getId(), photo_compteur: fCompteur.getId(), motif: '', envoye_odoo: '', effets: JSON.stringify(effets), historique: '',
+    heure: p.heure, source: JSON.stringify(src), empreintes: JSON.stringify(emp)
   });
-  mailOperation_(s.c, v, p, statut, alertes, ia, [fTicket.getBlob(), fCompteur.getBlob()]);
+  mailOperation_(s.c, v, p, statut, alertes, ia, [fTicket.getBlob(), fCompteur.getBlob()], src);
   return { statut: statut, alertes: alertes };
 }
 
@@ -310,8 +354,10 @@ function opChauffeur_(s, id) {
 function modifier_(q) {
   var s = session_(q), r = opChauffeur_(s, q.id), p = valeursOp_(q.valeurs, q.type), auj = aujourdhui_();
   if (moisVerrouille(moisDe(p.date), auj, moisClos_())) throw new Error('Le mois ' + moisDe(p.date) + ' est verrouillé');
-  var ver = verifierOp_(p, s.v, r.id);
+  var ver = verifierOp_(p, s.v, r.id), emp = empreintes_(q.empreintes), src = sources_(q.sources);
   if (ver.problemes.length) throw new Error(ver.problemes.map(function (e) { return e.texte; }).join(' · '));
+  var deja = dejaEnvoye_(p, emp, r.id);
+  if (deja) refusDejaEnvoye_(deja);
   if (ver.doublon) {
     if (q.remplace !== ver.doublon.id) throw new Error('DOUBLON');
     changerOp_(ver.doublon, null, { statut: 'Annulé', motif: 'Remplacé par une correction', qui: s.c.email, action: 'remplacé' });
@@ -319,8 +365,18 @@ function modifier_(q) {
   var photos = {}, dossier = (q.ticket || q.compteurPhoto) ? sousDossier_(moisDe(p.date)) : null, base = moisDe(p.date) + '_' + s.v.immat.replace(/\s/g, '') + '_' + r.id + '_corrige';
   if (q.ticket) photos.photo_ticket = dossier.createFile(Utilities.newBlob(Utilities.base64Decode(q.ticket), 'image/jpeg', base + '_ticket.jpg')).getId();
   if (q.compteurPhoto) photos.photo_compteur = dossier.createFile(Utilities.newBlob(Utilities.base64Decode(q.compteurPhoto), 'image/jpeg', base + '_compteur.jpg')).getId();
+  // Photo reprise : sa source et son empreinte remplacent les anciennes ; l'heure suit la correction du chauffeur.
+  var src0 = lireJson_(r.source), emp0 = lireJson_(r.empreintes);
+  [['ticket', q.ticket], ['compteur', q.compteurPhoto]].forEach(function (x) {
+    if (!x[1]) return;
+    if (src[x[0]]) src0[x[0]] = src[x[0]]; else delete src0[x[0]];
+    if (emp[x[0]]) emp0[x[0]] = emp[x[0]]; else delete emp0[x[0]];
+  });
+  photos.source = JSON.stringify(src0); photos.empreintes = JSON.stringify(emp0); photos.heure = p.heure;
   var avant = opDe_(r), apres = changerOp_(r, p, { statut: 'À vérifier', motif: '', qui: s.c.email, action: 'modifié par le chauffeur', photos: photos });
-  var lignes = [['Date du ticket', apres.date]].concat(diffOp_(avant, p)).concat([['Alertes', apres.alertes || 'aucune'], ['Statut', 'À vérifier dans l\'admin']]);
+  var lignes = [['Date du ticket', apres.date + (p.heure ? ' à ' + p.heure : '')]].concat(diffOp_(avant, p));
+  if (q.ticket || q.compteurPhoto) lignes.push(['Photos reprises', texteSources_(src) || 'oui']);
+  lignes = lignes.concat([['Alertes', apres.alertes || 'aucune'], ['Statut', 'À vérifier dans l\'admin']]);
   mailAction_(s.c, s.v, 'Modification · ' + p.type + ' ' + p.montant.toFixed(3) + ' DT', lignes, photosOp_(apres), true);
   return { statut: 'À vérifier', alertes: apres.alertes ? apres.alertes.split(' | ') : [] };
 }
@@ -514,7 +570,7 @@ function historique_(q) {
   var ops = pleins.filter(function (r) { return r.mois === mois; })
     .sort(function (a, b) { return a.date < b.date ? 1 : -1; })
     .map(function (r) {
-      return { id: r.id, date: fmt_(r.date), type: r.type, station: r.station, litres: +r.litres, prix: +r.prix, montant: +r.montant, carte: r.carte,
+      return { id: r.id, date: fmt_(r.date), heure: heure_(r.heure), type: r.type, station: r.station, litres: +r.litres, prix: +r.prix, montant: +r.montant, carte: r.carte,
         compteur: +r.compteur, solde_lu: r.solde_lu === '' ? '' : +r.solde_lu, statut: r.statut, motif: r.motif, modifie: !!r.historique,
         modifiable: r.statut !== 'Annulé' && String(r.id).indexOf('odoo-') !== 0 && !moisVerrouille(r.mois, auj, clos) };
     });
@@ -556,8 +612,8 @@ function mailAction_(c, v, action, lignes, pieces, copie, rouge) {
     subject: '[Carburant] ' + (v ? v.nom + ' ' + v.immat : 'Connexion') + ' · ' + action + ' · ' + c.prenom });
 }
 
-function mailOperation_(c, v, p, statut, alertes, ia, pieces) {
-  var u = v.unite === 'h' ? ' h' : ' km', champs = [['date', 'Date du ticket', p.date], ['station', p.type === 'Carburant' ? 'Station' : 'Fournisseur', p.station],
+function mailOperation_(c, v, p, statut, alertes, ia, pieces, src) {
+  var u = v.unite === 'h' ? ' h' : ' km', champs = [['date', 'Date du ticket', p.date + (p.heure ? ' à ' + p.heure : '')], ['station', p.type === 'Carburant' ? 'Station' : 'Fournisseur', p.station],
     ['montant', 'Montant TTC', p.montant.toFixed(3) + ' DT'], ['compteur', 'Compteur', p.compteur + u]];
   if (p.type === 'Carburant') champs.push(['litres', 'Litres', p.litres], ['prix', 'Prix au litre', p.prix]);
   if (p.solde_lu !== '') champs.push(['solde', 'Solde carte', (+p.solde_lu).toFixed(3) + ' DT']);
@@ -567,9 +623,18 @@ function mailOperation_(c, v, p, statut, alertes, ia, pieces) {
     return [x[1], x[2] + (diff ? '   (lu par l\'IA : ' + lu + ')' : '')];
   });
   if (p.type === 'Vidange') lignes.push(['Prochaine vidange', (p.compteur + (+v.vid_intervalle || 0)) + u]);
+  var ph = texteSources_(src);
+  if (ph) lignes.push(['Photos', ph]);
   lignes.push(['Lecture IA', ia && Object.keys(ia).length ? 'oui' : 'non, saisie à la main'], ['Statut', statut]);
   mailAction_(c, v, (p.type === 'Carburant' ? 'Plein ' : p.type === 'Vidange' ? 'Vidange ' : 'Autre achat ') + p.montant.toFixed(3) + ' DT' + (alertes.length ? ' · À vérifier' : ''),
     lignes, pieces, true, alertes.length ? '<p style="color:#c63c3c;font-family:Arial,sans-serif"><b>À vérifier :</b><br>' + alertes.map(esc_).join('<br>') + '</p>' : '');
+}
+
+/** « Ticket : 🖼️ Galerie · Compteur : 📷 Photo » (vide pour les anciennes opérations). */
+function texteSources_(src) {
+  src = src || {};
+  return [['ticket', 'Ticket'], ['compteur', 'Compteur']].filter(function (k) { return src[k[0]]; })
+    .map(function (k) { return k[1] + ' : ' + (src[k[0]] === 'Galerie' ? '🖼️ Galerie' : '📷 Photo'); }).join(' · ');
 }
 
 /** Déclencheur quotidien (7 h) : vidanges et documents qui arrivent à échéance, un seul e-mail par seuil. */
