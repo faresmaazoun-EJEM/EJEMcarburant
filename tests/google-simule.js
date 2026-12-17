@@ -53,7 +53,7 @@ function google(aujourdhui, extra) {
     Logger: { log() {} }
   };
   vm.createContext(ctx);
-  ['Logique.gs', 'Code.gs', 'Admin.gs', 'Pilotage.gs'].concat(extra || []).forEach((f) => vm.runInContext(fs.readFileSync(f.includes('/') ? f : __dirname + '/../apps-script/' + f, 'utf8'), ctx));
+  ['Logique.gs', 'Code.gs', 'Admin.gs'].concat(extra || []).forEach((f) => vm.runInContext(fs.readFileSync(f.includes('/') ? f : __dirname + '/../apps-script/' + f, 'utf8'), ctx));
   vm.runInContext(`aujourdhui_ = function () { return '${aujourdhui}'; }`, ctx);
   ctx.appel = (q) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(q) } }).t);
   ctx.mails = mails; ctx.feuilles = feuilles; ctx.props = props;
