@@ -149,7 +149,7 @@ test('page chauffeur : signaler, compte à rebours, réparation avec facture, an
     await p.waitForSelector('#mespb');
     assert.match(g.mails.at(-1).subject, /^\[ANNULÉ\]/);
     await p.click('#mespb');
-    await p.waitForSelector('text=Mes signalements');
+    await p.waitForSelector('h2:has-text("Mes signalements")');
     assert.match(await p.textContent('.scr'), /Réparé le/);
     assert.deepEqual(erreurs, []);
   } finally { await b.close(); srv.close(); }
