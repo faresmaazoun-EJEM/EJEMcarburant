@@ -31,7 +31,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .g2{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px}.g2 input,.g2 select{width:100%}
 .pills{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
 .pill{display:inline-block;border-radius:99px;padding:1px 8px;font-size:11.5px;font-weight:700;white-space:nowrap;background:var(--bg)}
-.ok{background:var(--okbg);color:var(--ok)}.warn{background:var(--warnbg);color:var(--warn)}.bad{background:var(--badbg);color:var(--bad)}
+.info{background:#e7f1fb;color:#2b5fb4}.ok{background:var(--okbg);color:var(--ok)}.warn{background:var(--warnbg);color:var(--warn)}.bad{background:var(--badbg);color:var(--bad)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 20px;margin-bottom:14px}
 .card h2{font-size:16px;margin:0 0 6px}
 h3{font-size:13px;color:var(--pri);margin:20px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--line)}
@@ -97,12 +97,13 @@ async function charger() {
   try { rendre(); } catch (e) { $('page').innerHTML = `<div class="wrap"><div class="msg bad">Erreur d'affichage : ${esc(e.message)}</div></div>`; throw e; }
 }
 
-const ONGLETS = [['v', 'Véhicules'], ['c', 'Chauffeurs'], ['a', 'À vérifier'], ['h', 'Historique'], ['t', 'Tableau de bord'], ['r', 'Recharges du mois'], ['p', 'Paramètres']];
+const ONGLETS = [['v', 'Véhicules'], ['c', 'Chauffeurs'], ['a', 'À vérifier'], ['h', 'Historique'], ['pb', 'Problèmes'], ['t', 'Tableau de bord'], ['r', 'Recharges du mois'], ['p', 'Paramètres']];
 function rendre() {
   const n = D.pleins.filter((p) => p.statut === 'À vérifier').length + (D.documents || []).filter((r) => r.statut === 'À valider').length;
-  $('tabs').innerHTML = ONGLETS.map(([k, t]) => `<button data-o="${k}" class="${k === onglet ? 'on' : ''}">${t}${k === 'a' && n ? `<span class="cnt">${n}</span>` : ''}</button>`).join('');
+  const npb = (D.problemes || []).filter((x) => x.statut === 'Ouvert').length;
+  $('tabs').innerHTML = ONGLETS.map(([k, t]) => `<button data-o="${k}" class="${k === onglet ? 'on' : ''}">${t}${k === 'a' && n ? `<span class="cnt">${n}</span>` : ''}${k === 'pb' && npb ? `<span class="cnt">${npb}</span>` : ''}</button>`).join('');
   document.querySelectorAll('[data-o]').forEach((b) => b.onclick = () => { onglet = b.dataset.o; rendre(); });
-  ({ v: vehicules, c: chauffeurs, a: aVerifier, h: historique, t: tableau, r: recharges, p: parametres })[onglet]();
+  ({ v: vehicules, c: chauffeurs, a: aVerifier, h: historique, pb: problemes, t: tableau, r: recharges, p: parametres })[onglet]();
 }
 const compte = (p) => !['Rejeté', 'Annulé'].includes(p.statut);
 /** Étiquette « 📷 Photo » ou « 🖼️ Galerie » d'une opération envoyée par l'appli (rien pour les anciennes). */
@@ -438,11 +439,48 @@ async function recharges() {
   };
 }
 
+/* ---------- Problèmes signalés par les chauffeurs (le chauffeur clôture lui-même ; l'admin suit) ---------- */
+const URGP = { panne: ['EN PANNE', 'bad'], urgent: ['URGENT', 'warn'], mois: ['Dans le mois', 'info'] };
+function delaiPill(x) {
+  if (x.statut === 'Réparé') return `<span class="pill ok">Réparé le ${fd(x.clos_le)}</span>`;
+  if (x.statut === 'Annulé') return `<span class="pill">Annulé le ${fd(x.clos_le)}</span>`;
+  const r = joursAvant(x.echeance, D.aujourdhui);
+  return `<span class="pill ${r < 0 ? 'bad' : r <= 1 ? 'warn' : 'ok'}">${r < 0 ? 'En retard de ' + (-r) + ' j' : r === 0 ? 'À réparer aujourd\'hui' : 'Reste ' + r + ' j'}</span>`;
+}
+function problemes() {
+  const L = (D.problemes || []).slice().sort((a, b) => (a.statut === 'Ouvert') !== (b.statut === 'Ouvert') ? (a.statut === 'Ouvert' ? -1 : 1) : (a.signale_le < b.signale_le ? 1 : -1));
+  const ouv = L.filter((x) => x.statut === 'Ouvert'), retard = ouv.filter((x) => joursAvant(x.echeance, D.aujourdhui) < 0);
+  const mois = D.aujourdhui.slice(0, 7), rep = L.filter((x) => x.statut === 'Réparé' && String(x.clos_le).slice(0, 7) === mois);
+  const nomV = (id) => { const v = vehiculeDe(id); return v ? v.nom + ' · ' + v.immat : id; };
+  const nomC = (e) => { const c = D.chauffeurs.find((x) => x.email === e); return c ? c.prenom : e; };
+  $('page').innerHTML = `<div class="cp"><h1>Problèmes signalés</h1></div><div class="wrap">${bandeau()}
+   <div class="kp"><div><small>En cours</small><b>${ouv.length}</b></div><div><small>En retard</small><b style="color:${retard.length ? 'var(--bad)' : 'inherit'}">${retard.length}</b></div><div><small>Réparations ce mois</small><b>${nf(rep.reduce((t, x) => t + (+x.montant || 0), 0), 3)} DT</b></div></div>
+   <div class="card"><div class="tw"><table><thead><tr><th>Signalé</th><th>Véhicule</th><th>Chauffeur</th><th>Urgence</th><th>Problèmes</th><th>Délai</th><th class="r">Rappels</th><th class="r">Montant</th><th></th></tr></thead><tbody>
+   ${L.length ? L.map((x) => { const u = URGP[x.urgence] || [x.urgence, '']; return `<tr><td>${fd(x.signale_le)}</td><td>${esc(nomV(x.vehicule_id))}</td><td>${esc(nomC(x.chauffeur_email))}</td><td><span class="pill ${u[1]}">${esc(u[0])}</span></td>
+     <td>${esc(x.problemes.join(', '))}${x.details ? `<div class="mut">${esc(x.details)}</div>` : ''}${x.motif ? `<div class="mut">Motif : ${esc(x.motif)}</div>` : ''}${x.garage || x.travaux ? `<div class="mut">${esc([x.garage, x.travaux].filter(Boolean).join(' · '))}</div>` : ''}</td>
+     <td>${delaiPill(x)}</td><td class="r">${x.rappels || '–'}</td><td class="r">${x.montant !== '' ? nf(x.montant, 3) : '–'}</td>
+     <td class="inl">${x.nb_photos || x.nb_factures ? `<button class="b" data-pf="${esc(x.id)}">${x.nb_photos ? x.nb_photos + ' photo(s)' : ''}${x.nb_photos && x.nb_factures ? ' · ' : ''}${x.nb_factures ? 'facture' : ''}</button>` : ''}${x.statut === 'Ouvert' ? `<button class="b" data-pc="${esc(x.id)}">Clôturer</button>` : ''}</td></tr>`; }).join('') : '<tr><td colspan="9" class="mut">Aucun problème signalé pour l\'instant.</td></tr>'}
+   </tbody></table></div><p class="mut">Le chauffeur clôture lui-même (« Réparation effectuée » avec la facture, ou annulation). Après le délai, un rappel part chaque semaine à ${esc(D.params.email_problemes)}. « Clôturer » sert seulement si le chauffeur ne peut plus le faire.</p></div></div>`;
+  document.querySelectorAll('[data-pf]').forEach((b) => b.onclick = async () => {
+    const x = await srv('adminFichiersProbleme', b.dataset.pf), w = document.createElement('div'); w.className = 'vu';
+    const lien = (f) => { if (f.mime !== 'application/pdf') return `<img src="${f.url}" alt="">`; const t = atob(f.url.split(',')[1]), a = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) a[i] = t.charCodeAt(i); return `<p><a href="${URL.createObjectURL(new Blob([a], { type: f.mime }))}" target="_blank" download="facture.pdf">Ouvrir la facture PDF</a></p>`; };
+    w.innerHTML = `<div>${x.photos.length ? '<b>Photos du chauffeur</b>' + x.photos.map(lien).join('') : ''}${x.factures.length ? '<b>Facture</b>' + x.factures.map(lien).join('') : ''}<button class="b">Fermer</button></div>`;
+    w.onclick = (e) => { if (e.target === w || e.target.tagName === 'BUTTON') w.remove(); };
+    document.body.append(w);
+  });
+  document.querySelectorAll('[data-pc]').forEach((b) => b.onclick = async () => {
+    const m = prompt('Pourquoi clôturer ce signalement à la place du chauffeur ?');
+    if (!m) return;
+    await srv('adminAnnulerProbleme', b.dataset.pc, m); flash = 'Signalement clôturé : plus de rappels.'; await charger();
+  });
+}
+
 /* ---------- Paramètres ---------- */
 function parametres() {
   const p = D.params, c = D.cles;
   $('page').innerHTML = `<div class="cp"><h1>Paramètres</h1><button class="b p" id="save">Enregistrer</button></div><div class="wrap">${bandeau()}<div class="card">
    <h3>E-mails et ordre de recharge</h3><div class="grp">${f('E-mail des notifications', inp('email_notif', p.email_notif, 'email'))}${f('Commerciale Total (nom)', inp('commerciale_total', p.commerciale_total))}${f('Commerciale Total (e-mail)', inp('commerciale_total_email', p.commerciale_total_email, 'email'))}</div>
+   <h3>Problèmes signalés</h3><div class="grp">${f('E-mail des problèmes', inp('email_problemes', p.email_problemes, 'email'))}${f('Délai « en panne » (jours)', inp('delai_panne', p.delai_panne, 'number'))}${f('Délai « urgent » (jours)', inp('delai_urgent', p.delai_urgent, 'number'))}${f('Délai « dans le mois » (jours)', inp('delai_mois', p.delai_mois, 'number'))}</div>
    <h3>Lecture automatique</h3><div class="grp">${f('Modèle Gemini', inp('ia_modele', p.ia_modele))}${f('Modèle Mistral (secours)', inp('ia_secours', p.ia_secours))}${f('Prix Total au litre (séparés par ;)', inp('prix_connus', p.prix_connus))}${f('Clés', `<span>Gemini <span class="pill ${c.gemini ? 'ok' : 'warn'}">${c.gemini ? 'présente' : 'absente'}</span> Mistral <span class="pill ${c.mistral ? 'ok' : ''}">${c.mistral ? 'présente' : 'absente'}</span></span>`)}</div>
    <p class="mut">Les clés se mettent dans Apps Script › Paramètres du projet › Propriétés du script (GEMINI_KEY, MISTRAL_KEY), jamais ici ni dans une conversation.</p>
    <p><a href="${esc(D.registre)}" target="_blank">Ouvrir le registre Google Sheet</a> · Connecté : ${esc(D.moi)}</p></div></div>`;

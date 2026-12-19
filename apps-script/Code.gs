@@ -19,6 +19,8 @@ var ONGLETS = {
   Recharges: ['date', 'mois', 'vehicule_id', 'carte', 'montant', 'ordre', 'force'],
   Documents: ['id', 'envoye_le', 'type', 'vehicule_id', 'chauffeur_email', 'par', 'date_fin', 'date_ia', 'date_prec', 'categories', 'cat_prec',
     'photo', 'photo2', 'mime', 'statut', 'motif', 'decide_par', 'decide_le'],
+  Problemes: ['id', 'signale_le', 'vehicule_id', 'chauffeur_email', 'urgence', 'delai_j', 'echeance', 'problemes', 'details', 'compteur', 'photos',
+    'statut', 'clos_le', 'clos_par', 'montant', 'garage', 'travaux', 'compteur_rep', 'factures', 'motif', 'rappels', 'dernier_rappel'],
   Sessions: ['jeton', 'email', 'expire'],
   Parametres: ['cle', 'valeur'],
   Journal: ['date', 'qui', 'action', 'detail']
@@ -31,7 +33,11 @@ var PARAMS_DEFAUT = {
   mois_clos: '',
   dossier_photos: '',
   commerciale_total: '',
-  commerciale_total_email: ''
+  commerciale_total_email: '',
+  email_problemes: 'emballages@ejem.tn',
+  delai_panne: '1',
+  delai_urgent: '7',
+  delai_mois: '30'
 };
 var TYPES = ['Carburant', 'Autre', 'Vidange'];
 /** Statuts qui sortent une opération de tous les calculs (conso, dépense, score, compteur, solde). */
@@ -90,7 +96,8 @@ function doPost(e) {
   try {
     var q = JSON.parse(e.postData.contents);
     var actions = { connexion: connexion_, accueil: accueil_, lire: lire_, controler: controler_, enregistrer: enregistrer_, modifier: modifier_,
-      annuler: annuler_, historique: historique_, documents: documents_, lireDocument: lireDocument_, envoyerDocument: envoyerDocument_ };
+      annuler: annuler_, historique: historique_, documents: documents_, lireDocument: lireDocument_, envoyerDocument: envoyerDocument_,
+      problemes: problemes_, signaler: signaler_, reparer: reparer_, annulerProbleme: annulerProbleme_ };
     if (!actions[q.action]) throw new Error('Action inconnue');
     r = actions[q.action](q);
     r.ok = true;
@@ -163,7 +170,8 @@ function accueil_(q) {
       score: v.type === 'chariot' ? null : score(st.conso, obj, st.anomalies, st.montant, budget, st.retards),
       scorePrec: v.type === 'chariot' ? null : score(stPrec.conso, obj, stPrec.anomalies, stPrec.montant, budget, stPrec.retards)
     },
-    hist: hist
+    hist: hist,
+    problemes: problemesVehicule_(v.id).filter(function (x) { return x.statut === 'Ouvert'; })
   };
 }
 
@@ -646,6 +654,7 @@ function texteSources_(src) {
 /** Déclencheur quotidien (7 h) : vidanges et documents qui arrivent à échéance, un seul e-mail par seuil. */
 function alertesQuotidiennes() {
   nettoyerSessions_();
+  try { rappelsProblemes_(); } catch (e) { journal_('auto', 'rappels problèmes en échec', String(e.message || e)); }
   try { clotureAuto_(); } catch (e) { journal_('auto', 'clôture en échec', String(e.message || e)); }
   var auj = aujourdhui_(), props = PropertiesService.getScriptProperties(), msgs = [], perso = {};
   var actifs = lire_onglet_('Chauffeurs').filter(function (c) { return c.statut === 'Actif'; });
@@ -776,3 +785,151 @@ function norm_(e) { return String(e || '').trim().toLowerCase(); }
 function num_(x) { var n = parseFloat(String(x == null ? '' : x).replace(/\s/g, '').replace(',', '.')); return isNaN(n) ? 0 : n; }
 function hash_(sel, pin) { return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, sel + ':' + pin)); }
 function esc_(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+/* ---------- Problèmes signalés par le chauffeur (panne, freins, pneu…) ---------- */
+/*
+ * Le chauffeur signale un problème avec son urgence : un délai part (compte à rebours). Il clôture lui-même
+ * avec « Réparation effectuée » et la facture, ou il annule. Délai dépassé : un rappel par semaine au bureau jusqu'à la clôture.
+ */
+var PROBLEMES = [
+  ['Moteur et démarrage', ['Ne démarre pas', 'Voyant moteur allumé', 'Perte de puissance', 'Fumée', 'Surchauffe']],
+  ['Freins et direction', ['Freins faibles ou bruyants', 'Direction dure ou qui tire', 'Frein à main']],
+  ['Pneus', ['Crevaison', 'Pneu usé', 'Roue de secours manquante']],
+  ['Électricité', ['Batterie faible', 'Phare ou feu cassé', 'Clignotant', 'Tableau de bord']],
+  ['Carrosserie', ['Choc ou rayure', 'Rétroviseur cassé', 'Porte ou hayon bloqué', 'Pare-brise fissuré']],
+  ['Autres', ['Fuite (huile, gasoil, eau)', 'Bruit anormal', 'Climatisation ou chauffage', 'Accident', 'Autre']]
+];
+var MOTIFS_ANNULATION = ['Problème disparu tout seul', 'Signalé par erreur', 'Déjà signalé (doublon)', 'Autre'];
+
+/** Les 3 urgences et leur délai en jours (modifiables dans l'admin, onglet Paramètres). */
+function urgences_() {
+  var p = params_(), d = function (k) { var n = Math.round(num_(p[k] || PARAMS_DEFAUT[k])); return n > 0 ? n : +PARAMS_DEFAUT[k]; };
+  var dp = d('delai_panne'), du = d('delai_urgent'), dm = d('delai_mois');
+  return [
+    { k: 'panne', nom: 'En panne, ne roule pas', texte: 'À réparer immédiatement' + (dp === 1 ? ' (24 h)' : ' (' + dp + ' jours)'), delai: dp, sujet: 'EN PANNE' },
+    { k: 'urgent', nom: 'À réparer en urgence', texte: 'Il roule, à réparer sous ' + du + ' jours', delai: du, sujet: 'URGENT ' + du + ' j' },
+    { k: 'mois', nom: 'À réparer dans le mois', texte: 'Pas urgent, à réparer sous ' + dm + ' jours', delai: dm, sujet: 'DANS LE MOIS' }
+  ];
+}
+function urgence_(k) { return urgences_().filter(function (u) { return u.k === k; })[0]; }
+function plusJours_(date, n) { return new Date(Date.parse(date + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10); }
+function listeTexte_(x) { return String(x || '').split('\n').filter(String); }
+
+/** Vue d'un signalement pour la page chauffeur et l'admin. */
+function vueProbleme_(r, auj) {
+  var u = urgence_(r.urgence) || { nom: r.urgence, texte: '' }, ech = fmt_(r.echeance);
+  return { id: String(r.id), signale_le: String(r.signale_le), urgence: r.urgence, urgence_nom: u.nom, urgence_texte: u.texte, delai: +r.delai_j || 0,
+    echeance: ech, reste: r.statut === 'Ouvert' ? jours(auj, ech) : null, problemes: listeTexte_(r.problemes), details: String(r.details || ''),
+    compteur: r.compteur === '' ? '' : +r.compteur, nb_photos: listeTexte_(r.photos).length, statut: r.statut, clos_le: String(r.clos_le || ''),
+    montant: r.montant === '' ? '' : +r.montant, garage: String(r.garage || ''), travaux: String(r.travaux || ''), motif: String(r.motif || ''),
+    rappels: +r.rappels || 0, nb_factures: listeTexte_(r.factures).length, vehicule_id: String(r.vehicule_id), chauffeur_email: String(r.chauffeur_email) };
+}
+function problemesVehicule_(vid) {
+  var auj = aujourdhui_();
+  return lire_onglet_('Problemes').filter(function (r) { return String(r.vehicule_id) === String(vid); })
+    .sort(function (a, b) { return String(a.signale_le) < String(b.signale_le) ? 1 : -1; })
+    .map(function (r) { return vueProbleme_(r, auj); });
+}
+
+function problemes_(q) {
+  var s = session_(q);
+  return { liste: PROBLEMES, urgences: urgences_(), motifs: MOTIFS_ANNULATION, problemes: problemesVehicule_(s.v.id).slice(0, 20) };
+}
+
+function signaler_(q) {
+  var s = session_(q), c = s.c, v = s.v, auj = aujourdhui_(), u = urgence_(q.urgence);
+  if (!u) throw new Error('Choisis l\'urgence');
+  var connus = [].concat.apply([], PROBLEMES.map(function (g) { return g[1]; }));
+  var pbs = (Array.isArray(q.problemes) ? q.problemes : []).filter(function (x, i, t) { return connus.indexOf(x) >= 0 && t.indexOf(x) === i; });
+  if (!pbs.length) throw new Error('Coche au moins un problème');
+  var details = String(q.details || '').trim().slice(0, 1000);
+  if (pbs.indexOf('Autre') >= 0 && !details) throw new Error('Explique le problème « Autre » dans le champ libre');
+  var photos = (Array.isArray(q.photos) ? q.photos : []).filter(photoValide_);
+  if (photos.length > 4) throw new Error('4 photos au maximum');
+  var id = Utilities.getUuid().slice(0, 8), dossier = photos.length ? sousDossier_('problemes') : null, base = 'probleme_' + v.immat.replace(/\s/g, '') + '_' + auj + '_' + id;
+  var fichiers = photos.map(function (b, i) { return dossier.createFile(Utilities.newBlob(Utilities.base64Decode(b), 'image/jpeg', base + '_' + (i + 1) + '.jpg')); });
+  var r = { id: id, signale_le: new Date().toISOString(), vehicule_id: v.id, chauffeur_email: c.email, urgence: u.k, delai_j: u.delai,
+    echeance: plusJours_(auj, u.delai), problemes: pbs.join('\n'), details: details, compteur: q.compteur === '' || q.compteur == null ? '' : num_(q.compteur),
+    photos: fichiers.map(function (f) { return f.getId(); }).join('\n'), statut: 'Ouvert', rappels: 0 };
+  ajouter_('Problemes', r);
+  mailProbleme_(r, v, c, u.sujet, '', [['Urgence', u.nom + ' · ' + u.texte], ['À réparer avant le', fmtJour_(r.echeance)], ['Problèmes', pbs.join(', ')],
+    ['Détails', details || '–'], ['Compteur', r.compteur === '' ? '–' : r.compteur + (v.unite === 'h' ? ' h' : ' km')], ['Photos', fichiers.length ? fichiers.length + ' jointe(s)' : 'aucune']],
+    fichiers.map(function (f) { return f.getBlob(); }));
+  journal_(c.email, 'problème signalé', id + ' ' + u.k + ' ' + pbs.join(', '));
+  return { probleme: vueProbleme_(r, auj) };
+}
+
+/** Problème ouvert du véhicule du chauffeur connecté. */
+function problemeOuvert_(s, id) {
+  var r = trouver_('Problemes', 'id', String(id || ''));
+  if (!r || String(r.vehicule_id) !== String(s.v.id)) throw new Error('Signalement introuvable');
+  if (r.statut !== 'Ouvert') throw new Error('Ce signalement est déjà clôturé');
+  return r;
+}
+
+function reparer_(q) {
+  var s = session_(q), c = s.c, v = s.v, r = problemeOuvert_(s, q.id);
+  var factures = (Array.isArray(q.factures) ? q.factures : []).filter(function (f) { return f && photoValide_(f.b64); });
+  if (!factures.length) throw new Error('La facture est obligatoire (photo ou PDF)');
+  if (factures.length > 3) throw new Error('3 fichiers au maximum');
+  factures.forEach(function (f) {
+    if (['image/jpeg', 'application/pdf'].indexOf(f.mime) < 0) throw new Error('Facture en photo ou en PDF');
+    if (f.b64.length > 11000000) throw new Error('Fichier trop lourd (8 Mo au maximum)');
+  });
+  var montant = num_(q.montant);
+  if (!(montant > 0)) throw new Error('Indique le montant de la facture');
+  var dossier = sousDossier_('problemes'), base = 'facture_' + v.immat.replace(/\s/g, '') + '_' + aujourdhui_() + '_' + r.id;
+  var fichiers = factures.map(function (f, i) { return dossier.createFile(Utilities.newBlob(Utilities.base64Decode(f.b64), f.mime, base + '_' + (i + 1) + (f.mime === 'application/pdf' ? '.pdf' : '.jpg'))); });
+  var maj = { statut: 'Réparé', clos_le: new Date().toISOString(), clos_par: c.email, montant: montant, garage: String(q.garage || '').trim().slice(0, 80),
+    travaux: String(q.travaux || '').trim().slice(0, 500), compteur_rep: q.compteur === '' || q.compteur == null ? '' : num_(q.compteur),
+    factures: fichiers.map(function (f) { return f.getId(); }).join('\n') };
+  majLigne_('Problemes', 'id', r.id, maj);
+  var duree = jours(fmt_(r.signale_le), aujourdhui_()), retard = jours(fmt_(r.echeance), aujourdhui_());
+  mailProbleme_(r, v, c, 'RÉPARÉ', '<p style="color:#1f8a4c;font-weight:bold">Réparation effectuée : le signalement est clôturé.</p>',
+    [['Problèmes', listeTexte_(r.problemes).join(', ')], ['Signalé le', fmtJour_(fmt_(r.signale_le))], ['Réparé en', duree + ' jour(s)' + (retard > 0 ? ' (délai dépassé de ' + retard + ' j)' : ' (dans le délai)')],
+      ['Montant TTC', montant.toFixed(3) + ' DT'], ['Garage', maj.garage || '–'], ['Travaux', maj.travaux || '–'], ['Compteur', maj.compteur_rep === '' ? '–' : maj.compteur_rep],
+      ['Facture', fichiers.length + ' fichier(s) joint(s)']], fichiers.map(function (f) { return f.getBlob(); }));
+  journal_(c.email, 'problème réparé', r.id + ' ' + montant);
+  return { problemes: problemesVehicule_(v.id).slice(0, 20) };
+}
+
+function annulerProbleme_(q) {
+  var s = session_(q), c = s.c, r = problemeOuvert_(s, q.id);
+  if (MOTIFS_ANNULATION.indexOf(q.motif) < 0) throw new Error('Choisis le motif');
+  var texte = String(q.texte || '').trim().slice(0, 300);
+  if (q.motif === 'Autre' && !texte) throw new Error('Explique pourquoi tu annules');
+  var motif = q.motif + (texte ? ' : ' + texte : '');
+  majLigne_('Problemes', 'id', r.id, { statut: 'Annulé', clos_le: new Date().toISOString(), clos_par: c.email, motif: motif });
+  mailProbleme_(r, s.v, c, 'ANNULÉ', '<p style="color:#5d6470;font-weight:bold">Le chauffeur a annulé ce signalement.</p>',
+    [['Problèmes', listeTexte_(r.problemes).join(', ')], ['Signalé le', fmtJour_(fmt_(r.signale_le))], ['Motif', motif]], []);
+  journal_(c.email, 'problème annulé', r.id + ' ' + motif);
+  return { problemes: problemesVehicule_(s.v.id).slice(0, 20) };
+}
+
+/** Chaque matin (7 h) : un rappel par semaine pour chaque problème non réparé après son délai. */
+function rappelsProblemes_() {
+  var auj = aujourdhui_();
+  lire_onglet_('Problemes').filter(function (r) { return r.statut === 'Ouvert'; }).forEach(function (r) {
+    var retard = jours(fmt_(r.echeance), auj);
+    if (retard < 1 || (r.dernier_rappel && jours(fmt_(r.dernier_rappel), auj) < 7)) return;
+    var v = trouver_('Vehicules', 'id', String(r.vehicule_id)), c = trouver_('Chauffeurs', 'email', String(r.chauffeur_email));
+    if (!v) return;
+    var n = (+r.rappels || 0) + 1;
+    mailProbleme_(r, v, c, 'RAPPEL ' + n + ' · retard ' + retard + ' j',
+      '<p style="color:#c63c3c;font-weight:bold">Ce problème n\'est toujours pas réparé. Ce rappel repart chaque semaine jusqu\'à la clôture (« Réparation effectuée » ou annulation par le chauffeur).</p>',
+      [['Problèmes', listeTexte_(r.problemes).join(', ')], ['Signalé le', fmtJour_(fmt_(r.signale_le))], ['À réparer avant le', fmtJour_(fmt_(r.echeance))], ['Rappel n°', n]], []);
+    majLigne_('Problemes', 'id', r.id, { rappels: n, dernier_rappel: auj });
+    journal_('auto', 'rappel problème', r.id + ' n°' + n);
+  });
+}
+
+/** E-mail au bureau (adresse email_problemes), copie au chauffeur. Objet : [ÉTIQUETTE] Problème sur <véhicule>, signalé par <chauffeur>. */
+function mailProbleme_(r, v, c, etiquette, avant, lignes, pieces) {
+  var nom = c ? c.prenom + ' ' + c.nom : String(r.chauffeur_email);
+  var tete = [['Véhicule', v.nom + ' · ' + v.immat], ['Chauffeur', nom + (c ? ' (' + c.email + ')' : '')], ['Signalé le', Utilities.formatDate(new Date(r.signale_le), TZ, 'dd/MM/yyyy à HH:mm')]];
+  var html = (avant || '') + '<table cellpadding="4" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px">' +
+    tete.concat(lignes).map(function (l) { return '<tr><td style="color:#5d6470">' + esc_(l[0]) + '</td><td><b>' + esc_(l[1]) + '</b></td></tr>'; }).join('') + '</table>';
+  MailApp.sendEmail({ to: params_().email_problemes || PARAMS_DEFAUT.email_problemes, cc: c ? c.email : '', name: 'EJEM Carburant', attachments: pieces, htmlBody: html,
+    subject: '[' + etiquette + '] Problème sur ' + v.nom + ' ' + v.immat + ', signalé par ' + nom });
+}
+function fmtJour_(d) { return String(d).slice(0, 10).split('-').reverse().join('/'); }

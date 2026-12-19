@@ -75,3 +75,22 @@ tr.sel td{background:color-mix(in srgb,var(--pri) 10%,transparent)}
 .fete i{display:block;aspect-ratio:1;border-radius:50% 0 50% 50%;transform:rotate(-45deg)}
 @keyframes chute{to{transform:translateY(110vh)}}
 @media (prefers-reduced-motion:reduce){.mascotte,.coche{animation:none}}
+
+/* Problèmes sur le véhicule */
+.sig{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--badbg);border:2px solid var(--bad);border-radius:12px;padding:12px 14px;margin-bottom:10px;cursor:pointer;color:var(--ink)}
+.sig>span{flex:none;width:38px;height:38px;border-radius:50%;background:var(--bad);color:#fff;font:800 22px/38px sans-serif;text-align:center}
+.sig b{color:var(--bad);font-size:16px}.sig small{color:var(--mut);font-size:13px}
+.pbo{display:block;width:100%;text-align:left;background:none;border:0;border-left:4px solid var(--line);padding:6px 0 8px 10px;margin-bottom:8px;cursor:pointer;color:var(--ink)}
+.pbo.bad{border-left-color:var(--bad)}.pbo.warn{border-left-color:var(--warn)}.pbo.info{border-left-color:#2b5fb4}
+.urg{display:flex;flex-direction:column;align-items:flex-start;width:100%;text-align:left;border:2px solid var(--line);border-left-width:6px;border-radius:10px;background:var(--card);padding:10px 12px;margin-bottom:8px;cursor:pointer;color:var(--ink)}
+.urg.bad{border-left-color:var(--bad)}.urg.warn{border-left-color:var(--warn)}.urg.info{border-left-color:#2b5fb4}
+.urg.on{border-color:var(--pri);box-shadow:0 0 0 2px var(--pri) inset}.urg.on.bad{background:var(--badbg)}.urg.on.warn{background:var(--warnbg)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{border:1px solid var(--line);background:var(--card);border-radius:99px;padding:8px 12px;font-size:14px;cursor:pointer}
+.chips button.on{background:var(--pri);border-color:var(--pri);color:#fff;font-weight:700}
+.vign{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}.vign:empty{display:none}
+.vign button{position:relative;width:72px;height:72px;padding:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--bg);cursor:pointer}
+.vign img{width:100%;height:100%;object-fit:cover}.vign i{position:absolute;top:2px;right:2px;width:20px;height:20px;border-radius:50%;background:#000a;color:#fff;font:700 12px/20px sans-serif;font-style:normal}
+.vign .pdf{display:grid;place-items:center;height:100%;font-weight:800;color:var(--bad)}
+textarea{width:100%;font:inherit;font-size:16px;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+.btn.rouge{background:var(--bad)}.btn.vert{background:var(--ok)}
