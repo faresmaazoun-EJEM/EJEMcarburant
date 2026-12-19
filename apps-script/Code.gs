@@ -26,6 +26,8 @@ var ONGLETS = {
 var PARAMS_DEFAUT = {
   email_notif: 'vehicule@ejem.tn',
   ia_modele: 'gemini-flash-latest',
+  ia_secours: 'mistral-medium-latest',
+  prix_connus: '2.205;1.985',
   mois_clos: '',
   dossier_photos: '',
   commerciale_total: '',
@@ -174,8 +176,10 @@ var CONSIGNE_IA = 'Tu lis deux photos : 1) un ticket de station TotalEnergies (T
 
 function lire_(q) {
   session_(q);
-  if (!q.ticket) throw new Error('Photo du ticket manquante');
-  var r = ia_(CONSIGNE_IA, [q.ticket, q.compteur]);
+  if (!photoValide_(q.ticket)) throw new Error('Photo du ticket manquante');
+  // La photo du compteur peut manquer (bouton « Lire » touché avant de la prendre) : on lit alors le ticket seul.
+  var consigne = photoValide_(q.compteur) ? CONSIGNE_IA : CONSIGNE_IA + ' La photo du compteur n\'est pas fournie : mets compteur à null.';
+  var r = ia_(consigne, [q.ticket, q.compteur]);
   if (!r) throw new Error('Lecture automatique indisponible : saisis les chiffres à la main');
   return { lu: r };
 }
@@ -185,7 +189,7 @@ function lire_(q) {
  * Renvoie null si aucun moteur n'a pu lire. Le moteur qui a lu est noté dans le Journal.
  */
 function ia_(consigne, images) {
-  var props = PropertiesService.getScriptProperties(), photos = images.filter(String);
+  var props = PropertiesService.getScriptProperties(), photos = images.filter(photoValide_);
   var g = props.getProperty('GEMINI_KEY'), m = props.getProperty('MISTRAL_KEY'), r = null;
   if (g) {
     r = essai_(function () { return lireGemini_(consigne, photos, g); });
@@ -199,6 +203,9 @@ function ia_(consigne, images) {
   return null;
 }
 var IA_CODE = '';
+/** Une photo absente arrive comme null, undefined, '' ou même le texte « null » : elle n'est jamais envoyée aux IA. */
+function photoValide_(b) { return typeof b === 'string' && b !== '' && b !== 'null' && b !== 'undefined'; }
+
 function essai_(f) { try { return f(); } catch (e) { IA_CODE = 'réponse illisible'; journal_('ia', 'réponse illisible', String(e.message || e).slice(0, 200)); return null; } }
 
 function lireGemini_(consigne, photos, cle) {
@@ -216,7 +223,7 @@ function lireMistral_(consigne, photos, cle) {
   var contenu = [{ type: 'text', text: consigne }].concat(photos.map(function (b) { return { type: 'image_url', image_url: 'data:image/jpeg;base64,' + b }; }));
   var rep = UrlFetchApp.fetch('https://api.mistral.ai/v1/chat/completions', {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + cle },
-    payload: JSON.stringify({ model: 'mistral-small-latest', response_format: { type: 'json_object' }, temperature: 0, messages: [{ role: 'user', content: contenu }] })
+    payload: JSON.stringify({ model: params_().ia_secours || PARAMS_DEFAUT.ia_secours, response_format: { type: 'json_object' }, temperature: 0, messages: [{ role: 'user', content: contenu }] })
   });
   IA_CODE = rep.getResponseCode();
   if (IA_CODE !== 200) { journal_('ia', 'erreur Mistral', rep.getContentText().slice(0, 300)); return null; }
@@ -291,7 +298,7 @@ function verifierOp_(p, v, sauf) {
   var bornes = { compteurMin: avant.length ? Math.max.apply(null, avant) : null,
     compteurMax: haut > 0 ? haut + (v.unite === 'h' ? PLAGES.h : PLAGES.km) : null };
   var doublon = ops.filter(function (r) { return r.type === p.type && r.date === p.date && +r.compteur === p.compteur; })[0] || null;
-  return { problemes: plages(p, infoVehicule_(v), bornes), doublon: doublon,
+  return { problemes: plages(p, infoVehicule_(v), bornes, prixConnus_()), doublon: doublon,
     precs: ops.filter(function (r) { return r.type === 'Carburant'; }) };
 }
 
@@ -743,6 +750,8 @@ function ecrireParams_(p) {
   var l = Object.keys(p).map(function (k) { return [k, p[k]]; });
   f.getRange(2, 1, l.length, 2).setNumberFormat('@').setValues(l.map(function (x) { return [x[0], String(x[1])]; }));
 }
+/** Prix au litre Total en vigueur (paramètre prix_connus, séparés par ; ), à changer dans l'admin quand l'État change les prix. */
+function prixConnus_() { return String(params_().prix_connus || PARAMS_DEFAUT.prix_connus).split(/[;\s]+/).map(num_).filter(function (x) { return x > 0; }); }
 function moisClos_() { return (params_().mois_clos || '').split(',').map(function (s) { return s.trim(); }).filter(String); }
 function journal_(qui, action, detail) { try { ajouter_('Journal', { date: new Date().toISOString(), qui: qui, action: action, detail: detail }); } catch (e) { } }
 function sousDossier_(mois) {

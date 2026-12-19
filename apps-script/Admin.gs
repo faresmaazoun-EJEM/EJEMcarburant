@@ -8,7 +8,7 @@ var DOMAINE_ADMIN = '@ejem.tn';
 var CHAMPS_VEHICULE = ['nom', 'immat', 'type', 'unite', 'chauffeur_email', 'carburant', 'annee_modele', 'date_immat', 'vin', 'reservoir', 'objectif',
   'compteur', 'carte', 'ancien_carte', 'solde_desire', 'vid_intervalle', 'vid_compteur', 'vid_date', 'huile', 'doc_visite', 'doc_assurance', 'assureur', 'doc_vignette', 'odoo_id'];
 var CHAMPS_CHAUFFEUR = ['email', 'prenom', 'nom', 'tel', 'vehicule_id', 'permis_cat', 'permis_exp', 'remarque'];
-var PARAMS_MODIFIABLES = ['email_notif', 'ia_modele', 'commerciale_total', 'commerciale_total_email'];
+var PARAMS_MODIFIABLES = ['email_notif', 'ia_modele', 'ia_secours', 'prix_connus', 'commerciale_total', 'commerciale_total_email'];
 
 /** Adresse de la personne connectée si elle a un compte ejem.tn, sinon erreur. */
 function admin_() {
@@ -47,7 +47,7 @@ function adminDonnees() {
     return r;
   });
   var params = {};
-  PARAMS_MODIFIABLES.forEach(function (k) { params[k] = p[k] || ''; });
+  PARAMS_MODIFIABLES.forEach(function (k) { params[k] = p[k] || PARAMS_DEFAUT[k] || ''; });
   var props = PropertiesService.getScriptProperties();
   return { aujourdhui: auj, moisClos: moisClos_(), vehicules: vehicules, chauffeurs: chauffeurs, pleins: pleins,
     recharges: lire_onglet_('Recharges').map(function (r) { r.date = fmt_(r.date); r.mois = fmt_(r.mois).slice(0, 7); r.montant = +r.montant; return r; }),

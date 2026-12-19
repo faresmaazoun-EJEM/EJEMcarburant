@@ -120,8 +120,9 @@ var PLAGES = { prix: [1.5, 3.5], solde: [0, 5000], achat: [1, 5000], vidangeMin:
  * Chiffres impossibles d'une opération. Renvoie [{ champ, texte, propose }] ; propose = la valeur corrigée probable
  * (virgule oubliée : divisé par 10, 100 ou 1000) quand elle tombe dans la plage.
  * v : { reservoir, unite } ; bornes : { compteurMin, compteurMax } (null si inconnues).
+ * prixConnus : prix au litre Total en vigueur (ex. [2.205, 1.985]) ; un prix dans la plage mais différent de tous est refusé.
  */
-function plages(p, v, bornes) {
+function plages(p, v, bornes, prixConnus) {
   var e = [], b = bornes || {};
   function nb(x) { return String(Math.round(x * 1000) / 1000).replace('.', ','); }
   function hors(champ, nom, val, min, max, unite) {
@@ -134,6 +135,9 @@ function plages(p, v, bornes) {
   }
   if (p.type === 'Carburant') {
     hors('prix', 'Prix au litre', p.prix, PLAGES.prix[0], PLAGES.prix[1], ' DT');
+    var connus = (prixConnus || []).filter(function (x) { return x > 0; });
+    if (connus.length && p.prix >= PLAGES.prix[0] && p.prix <= PLAGES.prix[1] && !connus.some(function (x) { return Math.abs(x - p.prix) < 0.0005; }))
+      e.push({ champ: 'prix', propose: null, texte: 'Prix au litre ' + nb(p.prix) + ' DT inconnu chez Total (' + connus.map(nb).join(' ou ') + ' DT). Regarde bien le ticket : prix, litres et montant.' });
     hors('litres', 'Litres', p.litres, 1, v.reservoir ? v.reservoir * 1.05 : 500, ' L');
     var prix = p.prix >= PLAGES.prix[0] && p.prix <= PLAGES.prix[1] ? p.prix : PLAGES.prix[1];
     hors('montant', 'Montant', p.montant, 1, (v.reservoir ? v.reservoir : 500) * prix * 1.1, ' DT');

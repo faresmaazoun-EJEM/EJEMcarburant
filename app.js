@@ -145,7 +145,7 @@
     A.querySelectorAll('[data-v]').forEach((i) => i.oninput = () => { s.valeurs[i.dataset.v] = i.value; const n = A.querySelector(`[data-n="${i.dataset.v}"]`); if (n) n.textContent = lu(i.value); });
     document.getElementById('lire').onclick = async () => {
       try {
-        const r = await attendre('Lecture des photos…', () => api('lire', { ticket: s.ticket, compteur: s.compteur }));
+        const r = await attendre('Lecture des photos…', () => api('lire', s.compteur ? { ticket: s.ticket, compteur: s.compteur } : { ticket: s.ticket }));
         s.ia = r.lu;
         if (r.lu.heure != null) { const h = /^(\d{1,2})[:hH.](\d{2})/.exec(String(r.lu.heure)); r.lu.heure = h ? h[1].padStart(2, '0') + ':' + h[2] : null; }
         Object.keys(r.lu).forEach((k) => { if (r.lu[k] != null && r.lu[k] !== '') s.valeurs[k] = String(r.lu[k]); });
