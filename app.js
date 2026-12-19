@@ -100,9 +100,10 @@
     const h = data.hist.filter((x) => x.conso != null), mx = Math.max(v.objectif, ...h.map((x) => x.conso)) * 1.15;
     const graph = ch || !h.length ? '' : `<div class="c"><h3>Mes L/100 km sur 6 mois</h3><div class="chart"><i class="obj" style="bottom:${v.objectif / mx * 92}px"></i>${data.hist.map((x) => `<div>${x.conso == null ? '' : `<b style="font-size:11px;color:var(--ink)">${nf(x.conso, 1)}</b><span style="height:${x.conso / mx * 92}px;${x.conso > v.objectif ? 'background:var(--warn)' : ''}"></span>`}${MOIS[+x.mois.slice(5, 7) - 1]}</div>`).join('')}</div><div class="mut">Ligne rouge : objectif</div></div>`;
     const hl = horsLigne ? '<div class="alert warn">📵 Pas de réseau : chiffres du dernier chargement. Tu peux quand même préparer un plein.</div>' : '';
-    cadre('a', hl + bandeauAttente() + prof + photo + vid + sc + carte + budget + conso + act + docs + graph);
+    cadre('a', hl + bandeauAttente() + blocProblemes() + prof + photo + vid + sc + carte + budget + conso + act + docs + graph);
     const lien = document.getElementById('vers-docs'); if (lien) lien.onclick = () => documents();
     A.querySelectorAll('[data-att]').forEach((b) => b.onclick = () => reprendre(b.dataset.att));
+    brancherProblemes();
     if (!horsLigne) vider();
   }
 
@@ -335,6 +336,169 @@
         listeDocs(d.nom + ' envoyé. L\'administrateur va le vérifier.');
       } catch (er) { formDoc(er.message); }
     };
+  }
+
+  /* ---------- Problèmes sur le véhicule : signalement, compte à rebours, réparation (facture) ou annulation ---------- */
+  let ref = null, sig = null, rep = null, ann = null;
+  const URG_CL = { panne: 'bad', urgent: 'warn', mois: 'info' };
+  const s_ = (n) => (n > 1 ? 's' : '');
+  /** Pastille du compte à rebours : reste N jours, aujourd'hui, ou retard. */
+  function rebours(x) {
+    const r = x.reste;
+    return r < 0 ? ['En retard de ' + (-r) + ' jour' + s_(-r), 'bad'] : r === 0 ? ['À réparer aujourd\'hui', 'warn'] : ['Reste ' + r + ' jour' + s_(r), r <= 1 ? 'warn' : 'ok'];
+  }
+  function barre(x) {
+    const [t, cl] = rebours(x), p = x.delai ? Math.min(100, Math.max(4, Math.round((x.delai - x.reste) / x.delai * 100))) : 100;
+    return { t, cl, html: `<div class="bar"><span style="width:${p}%;background:var(--${cl === 'ok' ? 'sec' : cl})"></span></div>` };
+  }
+  function blocProblemes() {
+    const L = data.problemes || [];
+    const liste = L.map((x) => { const b = barre(x); return `<button class="pbo ${URG_CL[x.urgence] || ''}" data-pb="${esc(x.id)}"><div class="row"><b>${esc(x.problemes.join(', '))}</b><span class="pill ${b.cl}">${b.t}</span></div>${b.html}<span class="mut">Signalé le ${fd(x.signale_le.slice(0, 10))} · ${esc(x.urgence_nom)}</span></button>`; }).join('');
+    return `<button class="sig" id="sig"><span>!</span><div><b>Signaler un problème</b><br><small>Panne, choc, voyant, pneu… avec photos</small></div></button>
+      ${L.length ? `<div class="c"><h3>Mes problèmes en cours (${L.length})</h3>${liste}<div class="mut">Touche un problème quand il est réparé.</div></div>` : ''}
+      <button class="btn lite" id="mespb" style="margin:0 0 10px">Tous mes signalements</button>`;
+  }
+  function brancherProblemes() {
+    const b = document.getElementById('sig'); if (b) b.onclick = () => signaler();
+    const m = document.getElementById('mespb'); if (m) m.onclick = () => mesProblemes();
+    A.querySelectorAll('[data-pb]').forEach((x) => x.onclick = () => detailProbleme((data.problemes || []).find((p) => p.id === x.dataset.pb)));
+  }
+  async function chargerRef() {
+    const r = await attendre('Chargement…', () => api('problemes'));
+    ref = r; return r;
+  }
+  const retour = (t = 'Accueil') => `<button class="btn lite" id="ret" style="margin:0 0 10px">‹ ${t}</button>`;
+  function brancherRetour(f) { const r = document.getElementById('ret'); if (r) r.onclick = f || (() => accueil()); }
+
+  async function signaler() {
+    if (!ref) { try { await chargerRef(); } catch (e) { return cadre('a', `${retour()}<div class="c">${esc(e.horsLigne ? 'Pas de réseau : le signalement a besoin du réseau. Appelle le bureau si c\'est urgent.' : e.message)}</div>`), brancherRetour(); } }
+    sig = { urgence: '', pbs: [], photos: [], details: '', compteur: '' };
+    formSignal();
+  }
+  function formSignal(msg = '') {
+    const g = sig, u = data.vehicule.type === 'chariot' ? 'h' : 'km';
+    cadre('a', `${retour()}<h2 style="margin:4px 4px 10px">Signaler un problème</h2>
+      <div class="c"><h3>1. C'est grave ?</h3>${ref.urgences.map((x) => `<button class="urg ${URG_CL[x.k]} ${g.urgence === x.k ? 'on' : ''}" data-u="${x.k}"><b>${esc(x.nom)}</b><span class="mut">${esc(x.texte)}</span></button>`).join('')}</div>
+      <div class="c"><h3>2. Quel problème ? (plusieurs choix possibles)</h3>${ref.liste.map(([t, l]) => `<div class="mut" style="margin:8px 0 4px;font-weight:700">${esc(t)}</div><div class="chips">${l.map((p) => `<button data-p="${esc(p)}" class="${g.pbs.includes(p) ? 'on' : ''}">${esc(p)}</button>`).join('')}</div>`).join('')}</div>
+      <div class="c"><h3>3. Photos (jusqu'à 4)</h3><div class="vign">${g.photos.map((p, i) => `<button data-rm="${i}" title="Retirer"><img src="data:image/jpeg;base64,${p}" alt=""><i>✕</i></button>`).join('')}</div>
+        ${g.photos.length < 4 ? `<div class="shotg"><label class="shot"><span style="font-size:28px">📷</span><span><b>Ajouter une photo</b><br><span class="mut">Le problème, le voyant, le pneu…</span></span><input type="file" accept="image/*" capture="environment" data-ph></label><label class="gal"><i>🖼️</i>Galerie<input type="file" accept="image/*" data-ph></label></div>` : ''}</div>
+      <div class="c"><h3>4. Explique (facultatif)</h3><textarea id="det" rows="3" placeholder="Depuis quand, où, ce que tu entends ou vois…">${esc(g.details)}</textarea>
+        <div class="f" style="margin-top:8px"><label style="grid-column:1/-1">Compteur (${u}, facultatif)<input id="cpt" inputmode="numeric" value="${esc(g.compteur)}" placeholder="${nf(data.vehicule.compteur)}"></label></div></div>
+      <div class="err">${esc(msg)}</div>
+      <button class="btn rouge" id="envsig">Envoyer le signalement</button>
+      <p class="mut">Le bureau reçoit un e-mail avec tes photos, et toi une copie.</p>`);
+    brancherRetour();
+    const garder = () => { g.details = document.getElementById('det').value; g.compteur = document.getElementById('cpt').value; };
+    A.querySelectorAll('[data-u]').forEach((b) => b.onclick = () => { garder(); g.urgence = b.dataset.u; formSignal(); });
+    A.querySelectorAll('[data-p]').forEach((b) => b.onclick = () => { const p = b.dataset.p; g.pbs = g.pbs.includes(p) ? g.pbs.filter((x) => x !== p) : [...g.pbs, p]; b.classList.toggle('on'); });
+    A.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => { garder(); g.photos.splice(+b.dataset.rm, 1); formSignal(); });
+    A.querySelectorAll('[data-ph]').forEach((i) => i.onchange = async () => { garder(); if (i.files[0] && g.photos.length < 4) g.photos.push(await compresser(i.files[0])); formSignal(); });
+    document.getElementById('envsig').onclick = async () => {
+      garder();
+      if (!g.urgence) return formSignal('Choisis d\'abord si c\'est grave (étape 1).');
+      if (!g.pbs.length) return formSignal('Coche au moins un problème (étape 2).');
+      if (g.pbs.includes('Autre') && !g.details.trim()) return formSignal('Tu as coché « Autre » : explique le problème (étape 4).');
+      try {
+        const r = await attendre('Envoi…', () => api('signaler', { urgence: g.urgence, problemes: g.pbs, photos: g.photos, details: g.details, compteur: g.compteur }));
+        data.problemes = [r.probleme, ...(data.problemes || [])];
+        const x = r.probleme, b = barre(x);
+        cadre('a', `<div class="c" style="text-align:center;padding:24px"><div style="font-size:44px">📨</div><h2 style="margin:6px 0">Signalement envoyé</h2>
+          <p class="mut">Le bureau a reçu ton signalement « ${esc(x.urgence_nom)} »${x.nb_photos ? ' avec ' + x.nb_photos + ' photo' + s_(x.nb_photos) : ''}. Tu as une copie par e-mail.</p>
+          <div class="c" style="text-align:left"><div class="row"><b>À réparer avant le ${fd(x.echeance)}</b><span class="pill ${b.cl}">${b.t}</span></div>${b.html}<div class="mut">Une fois réparé, reviens ici et touche « Réparation effectuée ».</div></div>
+          <button class="btn" id="ok">Retour à l'accueil</button></div>`);
+        document.getElementById('ok').onclick = () => accueil();
+      } catch (e) { formSignal(e.horsLigne ? 'Pas de réseau : réessaie dans un moment, ou appelle le bureau si c\'est urgent.' : e.message); }
+    };
+  }
+
+  function detailProbleme(x) {
+    if (!x) return accueil();
+    const b = barre(x);
+    cadre('a', `${retour()}<div class="c"><div class="row"><h3 style="margin:0">${esc(x.urgence_nom)}</h3><span class="pill ${b.cl}">${b.t}</span></div>
+      <h2 style="margin:6px 0">${esc(x.problemes.join(', '))}</h2>${b.html}
+      <div class="doc" style="margin-top:8px"><span class="mut">Signalé le</span><span>${fd(x.signale_le.slice(0, 10))}</span><span class="mut">À réparer avant le</span><span>${fd(x.echeance)}</span>
+      ${x.details ? `<span class="mut">Détails</span><span>${esc(x.details)}</span>` : ''}<span class="mut">Photos</span><span>${x.nb_photos || 'aucune'}</span>${x.rappels ? `<span class="mut">Rappels envoyés</span><span>${x.rappels}</span>` : ''}</div></div>
+      <button class="btn vert" id="rep">✓ Réparation effectuée</button>
+      <button class="btn lite" id="ann">Annuler le signalement</button>
+      <p class="mut">Après le délai, un rappel part au bureau chaque semaine tant que ce n'est pas réparé.</p>`);
+    brancherRetour();
+    document.getElementById('rep').onclick = () => { rep = { x, factures: [], montant: '', garage: '', travaux: '', compteur: '' }; formReparation(); };
+    document.getElementById('ann').onclick = async () => { if (!ref) { try { await chargerRef(); } catch (e) { return alert(e.message); } } ann = { x, motif: '', texte: '' }; formAnnulation(); };
+  }
+
+  /** Facture : un PDF part tel quel (8 Mo au plus), une photo est réduite en JPEG. */
+  async function fichier64(f) {
+    if (f.type !== 'application/pdf') return { b64: await compresser(f), mime: 'image/jpeg', nom: 'Photo' };
+    if (f.size > 8e6) throw new Error('PDF trop lourd (8 Mo au maximum) : prends plutôt une photo.');
+    const u = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(f); });
+    return { b64: u.split(',')[1], mime: 'application/pdf', nom: f.name || 'facture.pdf' };
+  }
+  function formReparation(msg = '') {
+    const r = rep, u = data.vehicule.type === 'chariot' ? 'h' : 'km';
+    cadre('a', `${retour('Le problème')}<h2 style="margin:4px 4px 10px">Réparation effectuée</h2>
+      <div class="c"><h3>${esc(r.x.problemes.join(', '))}</h3><div class="mut">Signalé le ${fd(r.x.signale_le.slice(0, 10))}</div></div>
+      <div class="c"><h3>1. La facture (obligatoire)</h3><div class="vign">${r.factures.map((f, i) => `<button data-rm="${i}" title="Retirer">${f.mime === 'application/pdf' ? `<span class="pdf">PDF</span>` : `<img src="data:image/jpeg;base64,${f.b64}" alt="">`}<i>✕</i></button>`).join('')}</div>
+        ${r.factures.length < 3 ? `<div class="shotg"><label class="shot ${r.factures.length ? 'done' : ''}"><span style="font-size:28px">🧾</span><span><b>${r.factures.length ? 'Ajouter une page' : 'Photographier la facture'}</b><br><span class="mut">À plat, bien lisible</span></span><input type="file" accept="image/*" capture="environment" data-fa></label><label class="gal"><i>📎</i>Photo ou PDF<input type="file" accept="image/*,application/pdf" data-fa></label></div>` : ''}</div>
+      <div class="c"><h3>2. Les détails</h3><div class="f"><label>Montant TTC (DT)<input id="mt" inputmode="decimal" value="${esc(r.montant)}"><small id="mtl">${lu(r.montant)}</small></label><label>Compteur (${u})<input id="cpt" inputmode="numeric" value="${esc(r.compteur)}"></label>
+        <label style="grid-column:1/-1">Garage<input id="gar" value="${esc(r.garage)}" placeholder="Nom du garage ou du mécanicien"></label></div>
+        <label class="mut" style="display:block;margin-top:8px">Travaux faits<textarea id="trv" rows="2" placeholder="Plaquettes changées, pneu réparé…">${esc(r.travaux)}</textarea></label></div>
+      <div class="err">${esc(msg)}</div><button class="btn vert" id="clore">Envoyer la facture et clôturer</button>
+      <p class="mut">La facture part au bureau par e-mail et le signalement se ferme.</p>`);
+    const garder = () => { r.montant = document.getElementById('mt').value; r.compteur = document.getElementById('cpt').value; r.garage = document.getElementById('gar').value; r.travaux = document.getElementById('trv').value; };
+    brancherRetour(() => detailProbleme(r.x));
+    document.getElementById('mt').oninput = (e) => { document.getElementById('mtl').textContent = lu(e.target.value); };
+    A.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => { garder(); r.factures.splice(+b.dataset.rm, 1); formReparation(); });
+    A.querySelectorAll('[data-fa]').forEach((i) => i.onchange = async () => {
+      garder();
+      try { if (i.files[0] && r.factures.length < 3) r.factures.push(await fichier64(i.files[0])); formReparation(); } catch (e) { formReparation(e.message); }
+    });
+    document.getElementById('clore').onclick = async () => {
+      garder();
+      if (!r.factures.length) return formReparation('Ajoute la facture (photo ou PDF).');
+      if (!(parseFloat(String(r.montant).replace(/\s/g, '').replace(',', '.')) > 0)) return formReparation('Indique le montant de la facture.');
+      try {
+        const x = await attendre('Envoi de la facture…', () => api('reparer', { id: r.x.id, factures: r.factures.map(({ b64, mime }) => ({ b64, mime })), montant: r.montant, garage: r.garage, travaux: r.travaux, compteur: r.compteur }));
+        data.problemes = x.problemes.filter((p) => p.statut === 'Ouvert');
+        cadre('a', `<div class="c" style="text-align:center;padding:24px"><div class="bravo"><img class="mascotte" src="icon-192.png" alt=""><span class="coche">✓</span></div><h2 style="margin:6px 0">Problème résolu</h2>
+          <p class="mut">Réparation enregistrée, facture envoyée au bureau. Le signalement est clôturé. Bravo !</p><button class="btn" id="ok">Retour à l'accueil</button></div>`);
+        document.getElementById('ok').onclick = () => accueil(true);
+        victoire();
+      } catch (e) { formReparation(e.horsLigne ? 'Pas de réseau : réessaie dans un moment.' : e.message); }
+    };
+  }
+
+  function formAnnulation(msg = '') {
+    const a = ann;
+    cadre('a', `${retour('Le problème')}<h2 style="margin:4px 4px 10px">Annuler le signalement</h2>
+      <div class="c"><h3>${esc(a.x.problemes.join(', '))}</h3><div class="mut">Signalé le ${fd(a.x.signale_le.slice(0, 10))}</div></div>
+      <div class="c"><h3>Pourquoi ?</h3><div class="chips">${ref.motifs.map((m) => `<button data-m="${esc(m)}" class="${a.motif === m ? 'on' : ''}">${esc(m)}</button>`).join('')}</div>
+        <textarea id="txt" rows="2" style="margin-top:8px" placeholder="${a.motif === 'Autre' ? 'Explique (obligatoire)' : 'Précision (facultatif)'}">${esc(a.texte)}</textarea></div>
+      <div class="err">${esc(msg)}</div><button class="btn rouge" id="okann">Annuler le signalement</button>
+      <p class="mut">Le bureau est prévenu par e-mail. Les rappels s'arrêtent.</p>`);
+    brancherRetour(() => detailProbleme(a.x));
+    const garder = () => { a.texte = document.getElementById('txt').value; };
+    A.querySelectorAll('[data-m]').forEach((b) => b.onclick = () => { garder(); a.motif = b.dataset.m; formAnnulation(); });
+    document.getElementById('okann').onclick = async () => {
+      garder();
+      if (!a.motif) return formAnnulation('Choisis une raison.');
+      if (a.motif === 'Autre' && !a.texte.trim()) return formAnnulation('Explique pourquoi tu annules.');
+      try {
+        const x = await attendre('Annulation…', () => api('annulerProbleme', { id: a.x.id, motif: a.motif, texte: a.texte }));
+        data.problemes = x.problemes.filter((p) => p.statut === 'Ouvert');
+        accueil();
+      } catch (e) { formAnnulation(e.message); }
+    };
+  }
+
+  async function mesProblemes() {
+    try { await chargerRef(); } catch (e) { return cadre('a', `${retour()}<div class="c">${esc(e.message)}</div>`), brancherRetour(); }
+    const L = ref.problemes;
+    cadre('a', `${retour()}<h2 style="margin:4px 4px 10px">Mes signalements</h2>${L.length ? L.map((x) => {
+      const pill = x.statut === 'Ouvert' ? `<span class="pill ${rebours(x)[1]}">${rebours(x)[0]}</span>` : x.statut === 'Réparé' ? `<span class="pill ok">Réparé le ${fd(x.clos_le.slice(0, 10))}</span>` : `<span class="pill">Annulé</span>`;
+      return `<div class="c${x.statut === 'Annulé' ? ' barre' : ''}" ${x.statut === 'Ouvert' ? `data-pb="${esc(x.id)}" style="cursor:pointer"` : ''}><div class="row"><b>${esc(x.problemes.join(', '))}</b>${pill}</div><div class="mut">Signalé le ${fd(x.signale_le.slice(0, 10))} · ${esc(x.urgence_nom)}${x.montant !== '' ? ' · ' + nf(x.montant, 3) + ' DT' : ''}${x.motif ? ' · ' + esc(x.motif) : ''}</div></div>`;
+    }).join('') : '<div class="c mut">Aucun signalement pour l\'instant.</div>'}`);
+    brancherRetour();
+    A.querySelectorAll('[data-pb]').forEach((x) => x.onclick = () => detailProbleme(L.find((p) => p.id === x.dataset.pb)));
   }
 
   /* ---------- Historique ---------- */

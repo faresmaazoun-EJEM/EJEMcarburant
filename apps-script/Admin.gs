@@ -8,7 +8,8 @@ var DOMAINE_ADMIN = '@ejem.tn';
 var CHAMPS_VEHICULE = ['nom', 'immat', 'type', 'unite', 'chauffeur_email', 'carburant', 'annee_modele', 'date_immat', 'vin', 'reservoir', 'objectif',
   'compteur', 'carte', 'ancien_carte', 'solde_desire', 'vid_intervalle', 'vid_compteur', 'vid_date', 'huile', 'doc_visite', 'doc_assurance', 'assureur', 'doc_vignette', 'odoo_id'];
 var CHAMPS_CHAUFFEUR = ['email', 'prenom', 'nom', 'tel', 'vehicule_id', 'permis_cat', 'permis_exp', 'remarque'];
-var PARAMS_MODIFIABLES = ['email_notif', 'ia_modele', 'ia_secours', 'prix_connus', 'commerciale_total', 'commerciale_total_email'];
+var PARAMS_MODIFIABLES = ['email_notif', 'ia_modele', 'ia_secours', 'prix_connus', 'commerciale_total', 'commerciale_total_email',
+  'email_problemes', 'delai_panne', 'delai_urgent', 'delai_mois'];
 
 /** Adresse de la personne connectée si elle a un compte ejem.tn, sinon erreur. */
 function admin_() {
@@ -52,6 +53,7 @@ function adminDonnees() {
   return { aujourdhui: auj, moisClos: moisClos_(), vehicules: vehicules, chauffeurs: chauffeurs, pleins: pleins,
     recharges: lire_onglet_('Recharges').map(function (r) { r.date = fmt_(r.date); r.mois = fmt_(r.mois).slice(0, 7); r.montant = +r.montant; return r; }),
     documents: docsLignes_().map(function (r) { ['date_fin', 'date_ia', 'date_prec'].forEach(function (k) { r[k] = fmt_(r[k]); }); return r; }),
+    problemes: lire_onglet_('Problemes').map(function (r) { return vueProbleme_(r, auj); }),
     params: params, cles: { gemini: !!props.getProperty('GEMINI_KEY'), mistral: !!props.getProperty('MISTRAL_KEY') },
     registre: SpreadsheetApp.openById(props.getProperty('SHEET_ID')).getUrl(), moi: admin_() };
 }
@@ -64,6 +66,24 @@ function adminPhotos(id) {
   return { ticket: r.photo_ticket ? photo64_(r.photo_ticket) : null, compteur: r.photo_compteur ? photo64_(r.photo_compteur) : null };
 }
 function photo64_(id) { return 'data:image/jpeg;base64,' + Utilities.base64Encode(DriveApp.getFileById(id).getBlob().getBytes()); }
+
+/** Photos et factures d'un problème signalé (images ou PDF), pour les afficher dans l'admin. */
+function adminFichiersProbleme(id) {
+  admin_();
+  var r = trouver_('Problemes', 'id', String(id));
+  if (!r) throw new Error('Signalement introuvable');
+  var f = function (fid) { var b = DriveApp.getFileById(fid).getBlob(), m = b.getContentType ? b.getContentType() : 'image/jpeg';
+    return { mime: m, url: 'data:' + m + ';base64,' + Utilities.base64Encode(b.getBytes()) }; };
+  return { photos: listeTexte_(r.photos).map(f), factures: listeTexte_(r.factures).map(f) };
+}
+/** Clôture par l'admin d'un problème resté ouvert (chauffeur parti, réglé hors appli) : plus de rappels. */
+function adminAnnulerProbleme(id, motif) {
+  var qui = admin_(), r = trouver_('Problemes', 'id', String(id));
+  if (!r || r.statut !== 'Ouvert') throw new Error('Signalement déjà clôturé');
+  if (!String(motif || '').trim()) throw new Error('Motif obligatoire');
+  majLigne_('Problemes', 'id', r.id, { statut: 'Annulé', clos_le: new Date().toISOString(), clos_par: qui, motif: 'Clôturé par l\'admin : ' + String(motif).trim().slice(0, 300) });
+  journal_(qui, 'problème clôturé par l\'admin', r.id);
+}
 
 /* ---------- Véhicules ---------- */
 
