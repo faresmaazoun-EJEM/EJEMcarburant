@@ -416,7 +416,7 @@
     const b = barre(x);
     cadre('a', `${retour()}<div class="c"><div class="row"><h3 style="margin:0">${esc(x.urgence_nom)}</h3><span class="pill ${b.cl}">${b.t}</span></div>
       <h2 style="margin:6px 0">${esc(x.problemes.join(', '))}</h2>${b.html}
-      <div class="doc" style="margin-top:8px"><span class="mut">Signalé le</span><span>${fd(x.signale_le.slice(0, 10))}</span><span class="mut">À réparer avant le</span><span>${fd(x.echeance)}</span>
+      <div class="dl"><span class="mut">Signalé le</span><span>${fd(x.signale_le.slice(0, 10))}</span><span class="mut">À réparer avant le</span><span>${fd(x.echeance)}</span>
       ${x.details ? `<span class="mut">Détails</span><span>${esc(x.details)}</span>` : ''}<span class="mut">Photos</span><span>${x.nb_photos || 'aucune'}</span>${x.rappels ? `<span class="mut">Rappels envoyés</span><span>${x.rappels}</span>` : ''}</div></div>
       <button class="btn vert" id="rep">✓ Réparation effectuée</button>
       <button class="btn lite" id="ann">Annuler le signalement</button>
