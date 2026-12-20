@@ -1,5 +1,5 @@
 // Garde l'appli installable et ouvrable sans réseau ; les pleins faits hors ligne attendent dans le téléphone (app.js).
-const CACHE = 'carburant-v7';
+const CACHE = 'carburant-v8';
 const FICHIERS = ['./', 'index.html', 'style.css', 'app.js', 'config.js', 'logo.png', 'icon-192.png', 'manifest.json'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FICHIERS)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((n) => n !== CACHE).map((n) => caches.delete(n)))).then(() => self.clients.claim())));

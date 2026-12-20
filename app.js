@@ -100,10 +100,11 @@
     const h = data.hist.filter((x) => x.conso != null), mx = Math.max(v.objectif, ...h.map((x) => x.conso)) * 1.15;
     const graph = ch || !h.length ? '' : `<div class="c"><h3>Mes L/100 km sur 6 mois</h3><div class="chart"><i class="obj" style="bottom:${v.objectif / mx * 92}px"></i>${data.hist.map((x) => `<div>${x.conso == null ? '' : `<b style="font-size:11px;color:var(--ink)">${nf(x.conso, 1)}</b><span style="height:${x.conso / mx * 92}px;${x.conso > v.objectif ? 'background:var(--warn)' : ''}"></span>`}${MOIS[+x.mois.slice(5, 7) - 1]}</div>`).join('')}</div><div class="mut">Ligne rouge : objectif</div></div>`;
     const hl = horsLigne ? '<div class="alert warn">📵 Pas de réseau : chiffres du dernier chargement. Tu peux quand même préparer un plein.</div>' : '';
-    cadre('a', hl + bandeauAttente() + blocProblemes() + prof + photo + vid + sc + carte + budget + conso + act + docs + graph);
+    cadre('a', hl + bandeauPush() + bandeauAttente() + blocProblemes() + prof + photo + vid + sc + carte + budget + conso + act + docs + graph);
     const lien = document.getElementById('vers-docs'); if (lien) lien.onclick = () => documents();
     A.querySelectorAll('[data-att]').forEach((b) => b.onclick = () => reprendre(b.dataset.att));
     brancherProblemes();
+    brancherPush(horsLigne);
     if (!horsLigne) vider();
   }
 
@@ -526,6 +527,93 @@
       if (!confirm(`Annuler le ticket du ${fd(o.date)} (${nf(o.montant, 3)} DT) ? Il restera visible, barré, et sortira de tous les calculs.`)) return;
       try { await attendre('Annulation…', () => api('annuler', { id: o.id })); historique(r.mois); } catch (e) { alert(e.message); }
     });
+  }
+
+  /* ---------- Messages du bureau (notifications OneSignal) ----------
+   * Le bandeau revient à chaque ouverture tant que les notifications ne sont pas activées (choix de Fares).
+   * Sur iPhone, Apple n'envoie de notifications qu'à l'appli ajoutée à l'écran d'accueil (iOS 16.4 ou plus récent). */
+  const PUSH = { os: null, chargement: null, attente: false, msg: '' };
+  const estIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const installee = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  function etatPush() {
+    const p = data && data.push;
+    if (!p || !p.app) return '';
+    if (estIos() && !installee()) return 'ios';
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return estIos() ? 'ios-maj' : 'impossible';
+    if (Notification.permission === 'denied') return 'refus';
+    if (Notification.permission === 'granted' && p.id) return 'ok';
+    return 'activer';
+  }
+  function bandeauPush() {
+    const e = etatPush(), m = PUSH.msg ? `<p class="err">${esc(PUSH.msg)}</p>` : '';
+    if (e === 'ios') return `<div class="ban" id="ban-push"><b>🔔 Recevoir les messages du bureau</b><p>Sur iPhone, il faut d'abord mettre l'appli sur l'écran d'accueil :</p>
+      <ol><li>Touche <span class="ios">⬆︎</span> (Partager) en bas de Safari.</li><li>Choisis <span class="ios">⊞</span> « Sur l'écran d'accueil », puis « Ajouter ».</li><li>Ferme Safari et ouvre l'appli depuis la nouvelle icône EJEM Carburant.</li></ol></div>`;
+    if (e === 'ios-maj') return `<div class="ban" id="ban-push"><b>🔔 Messages du bureau</b><p>Ton iPhone est trop ancien pour recevoir les messages : fais la mise à jour (Réglages › Général › Mise à jour logicielle, iOS 16.4 ou plus).</p></div>`;
+    if (e === 'impossible') return `<div class="ban" id="ban-push"><b>🔔 Messages du bureau</b><p>Ce navigateur ne reçoit pas les notifications. Ouvre l'appli avec Chrome (Android) ou depuis l'écran d'accueil (iPhone).</p></div>`;
+    if (e === 'refus') return `<div class="ban bad" id="ban-push"><b>🔕 Messages du bureau bloqués</b><p>Tu as refusé les notifications. Pour les réactiver : ${estIos() ? 'Réglages › Notifications › EJEM Carburant › Autoriser' : 'appui long sur l\'icône de l\'appli › Infos sur l\'appli › Notifications › Autoriser'}, puis rouvre l'appli.</p></div>`;
+    if (e === 'activer') return `<div class="ban" id="ban-push"><b>🔔 Activer les messages du bureau</b><p>Le bureau t'envoie ici les consignes importantes (routes, horaires, rappels).</p>${m}<button class="btn sec" id="push-act" style="margin-top:0" ${PUSH.attente ? 'disabled' : ''}>${PUSH.attente ? 'Un instant…' : 'Activer'}</button></div>`;
+    return '';
+  }
+  /** Charge le programme OneSignal (une fois). Son fichier de service est dans push/onesignal/ pour ne pas gêner sw.js (appli hors ligne). */
+  function chargerOneSignal() {
+    if (PUSH.chargement) return PUSH.chargement;
+    PUSH.chargement = new Promise((ok, ko) => {
+      window.OneSignalDeferred = window.OneSignalDeferred || [];
+      window.OneSignalDeferred.push(async (OS) => {
+        try {
+          const base = location.pathname.replace(/[^/]*$/, '');
+          await OS.init({ appId: data.push.app, serviceWorkerPath: base.slice(1) + 'push/onesignal/OneSignalSDKWorker.js', serviceWorkerParam: { scope: base + 'push/onesignal/' } });
+          PUSH.os = OS; ok(OS);
+        } catch (e) { ko(e); }
+      });
+      const sc = document.createElement('script');
+      sc.src = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js'; sc.defer = true;
+      sc.onerror = () => ko(new Error('Notifications indisponibles pour l\'instant (pas de réseau ?)'));
+      document.head.append(sc);
+    });
+    PUSH.chargement.catch(() => { PUSH.chargement = null; });
+    return PUSH.chargement;
+  }
+  /** Dit au serveur quel abonnement a ce téléphone (vide = plus de notifications) : c'est ce qui donne le ✓ ou ✗ dans l'admin. */
+  async function synchroPush(id) {
+    id = id || '';
+    if (id === (data.push.id || '')) return;
+    await api('push', { id });
+    data.push.id = id;
+  }
+  const abonnement = (OS) => OS.User.PushSubscription.optedIn && OS.User.PushSubscription.id ? OS.User.PushSubscription.id : '';
+  function brancherPush(horsLigne) {
+    const e = etatPush();
+    if (!e || horsLigne) return;
+    // Notifications coupées depuis les réglages : l'admin doit voir ✗.
+    // (Pas sur l'état « ios » : Safari et l'appli de l'écran d'accueil sont deux mondes séparés sur le même iPhone.)
+    if (data.push.id && (e === 'refus' || e === 'activer')) synchroPush('').catch(() => { });
+    if (e === 'ok' || (e === 'activer' && Notification.permission === 'granted')) {
+      // Déjà autorisé : on vérifie en silence que l'abonnement connu est toujours le bon (nouveau téléphone, jeton renouvelé).
+      chargerOneSignal().then(async (OS) => { const id = abonnement(OS) || (await OS.User.PushSubscription.optIn(), abonnement(OS)); await synchroPush(id); if (etatPush() !== e) majBandeauPush(); }).catch(() => { });
+    } else if (e === 'activer') chargerOneSignal().catch(() => { }); // prêt avant l'appui : iPhone exige la demande pendant l'appui
+    const b = document.getElementById('push-act');
+    if (b) b.onclick = () => activerPush();
+  }
+  function majBandeauPush() {
+    const ban = document.getElementById('ban-push'), html = bandeauPush();
+    if (ban) { if (html) ban.outerHTML = html; else ban.remove(); }
+    const b = document.getElementById('push-act'); if (b) b.onclick = () => activerPush();
+  }
+  async function activerPush() {
+    PUSH.msg = '';
+    try {
+      const OS = PUSH.os || await chargerOneSignal();
+      const accord = await OS.Notifications.requestPermission();
+      PUSH.attente = true; majBandeauPush();
+      if (accord === false || Notification.permission !== 'granted') { PUSH.attente = false; return majBandeauPush(); }
+      let id = abonnement(OS);
+      for (let i = 0; !id && i < 20; i++) { await new Promise((r) => setTimeout(r, 500)); id = abonnement(OS); }
+      if (!id) throw new Error('Activation pas terminée : réessaie dans un moment');
+      await synchroPush(id);
+      PUSH.attente = false; majBandeauPush();
+      const t = document.createElement('div'); t.className = 'toast'; t.textContent = '✓ Messages du bureau activés'; document.body.append(t); setTimeout(() => t.remove(), 2200);
+    } catch (e) { PUSH.attente = false; PUSH.msg = e.message; majBandeauPush(); }
   }
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
