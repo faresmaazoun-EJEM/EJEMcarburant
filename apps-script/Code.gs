@@ -12,7 +12,7 @@ var ONGLETS = {
     'vid_intervalle', 'vid_compteur', 'vid_date', 'huile', 'doc_visite', 'doc_assurance', 'assureur', 'doc_vignette',
     'photo_id', 'odoo_id', 'statut', 'retrait_motif', 'vid_prochaine', 'vid_facture'],
   Chauffeurs: ['email', 'prenom', 'nom', 'tel', 'vehicule_id', 'pin_hash', 'sel', 'statut', 'echecs', 'bloque_jusqua',
-    'permis_cat', 'permis_exp', 'remarque', 'pin'],
+    'permis_cat', 'permis_exp', 'remarque', 'pin', 'push_id', 'push_le'],
   Pleins: ['id', 'envoye_le', 'date', 'mois', 'vehicule_id', 'chauffeur_email', 'type', 'station', 'litres', 'prix',
     'montant', 'carte', 'compteur', 'solde_lu', 'ia', 'corrige', 'statut', 'alertes', 'photo_ticket', 'photo_compteur',
     'motif', 'envoye_odoo', 'effets', 'historique', 'heure', 'source', 'empreintes'],
@@ -21,6 +21,7 @@ var ONGLETS = {
     'photo', 'photo2', 'mime', 'statut', 'motif', 'decide_par', 'decide_le'],
   Problemes: ['id', 'signale_le', 'vehicule_id', 'chauffeur_email', 'urgence', 'delai_j', 'echeance', 'problemes', 'details', 'compteur', 'photos',
     'statut', 'clos_le', 'clos_par', 'montant', 'garage', 'travaux', 'compteur_rep', 'factures', 'motif', 'rappels', 'dernier_rappel'],
+  Messages: ['id', 'envoye_le', 'par', 'type', 'texte', 'destinataires', 'nb', 'envoyes', 'recus', 'onesignal_id', 'erreur'],
   Sessions: ['jeton', 'email', 'expire'],
   Parametres: ['cle', 'valeur'],
   Journal: ['date', 'qui', 'action', 'detail']
@@ -97,7 +98,7 @@ function doPost(e) {
     var q = JSON.parse(e.postData.contents);
     var actions = { connexion: connexion_, accueil: accueil_, lire: lire_, controler: controler_, enregistrer: enregistrer_, modifier: modifier_,
       annuler: annuler_, historique: historique_, documents: documents_, lireDocument: lireDocument_, envoyerDocument: envoyerDocument_,
-      problemes: problemes_, signaler: signaler_, reparer: reparer_, annulerProbleme: annulerProbleme_ };
+      problemes: problemes_, signaler: signaler_, reparer: reparer_, annulerProbleme: annulerProbleme_, push: push_ };
     if (!actions[q.action]) throw new Error('Action inconnue');
     r = actions[q.action](q);
     r.ok = true;
@@ -171,7 +172,8 @@ function accueil_(q) {
       scorePrec: v.type === 'chariot' ? null : score(stPrec.conso, obj, stPrec.anomalies, stPrec.montant, budget, stPrec.retards)
     },
     hist: hist,
-    problemes: problemesVehicule_(v.id).filter(function (x) { return x.statut === 'Ouvert'; })
+    problemes: problemesVehicule_(v.id).filter(function (x) { return x.statut === 'Ouvert'; }),
+    push: pushAccueil_(s.c)
   };
 }
 
@@ -687,6 +689,8 @@ function alertesQuotidiennes() {
   Object.keys(perso).forEach(function (email) {
     MailApp.sendEmail({ to: email, name: 'EJEM Carburant', subject: '[Carburant] Rappel : document à renouveler',
       htmlBody: '<p>Bonjour,</p><p>' + perso[email].map(esc_).join('<br>') + '</p><p>Envoie le nouveau document dans l\'onglet Documents de l\'application EJEM Carburant.</p>' });
+    // Même rappel en notification sur son téléphone (choix de Fares, 20/12/2026).
+    pushRappel_(email, 'Document à renouveler : ' + perso[email].join(' ; ') + '. Envoie le nouveau document dans l\'onglet Documents.');
   });
 }
 
@@ -919,6 +923,7 @@ function rappelsProblemes_() {
       '<p style="color:#c63c3c;font-weight:bold">Ce problème n\'est toujours pas réparé. Ce rappel repart chaque semaine jusqu\'à la clôture (« Réparation effectuée » ou annulation par le chauffeur).</p>',
       [['Problèmes', listeTexte_(r.problemes).join(', ')], ['Signalé le', fmtJour_(fmt_(r.signale_le))], ['À réparer avant le', fmtJour_(fmt_(r.echeance))], ['Rappel n°', n]], []);
     majLigne_('Problemes', 'id', r.id, { rappels: n, dernier_rappel: auj });
+    if (c) pushRappel_(c.email, 'Réparation en retard de ' + retard + ' j sur ' + v.nom + ' (' + listeTexte_(r.problemes).join(', ') + '). Appuie sur « Réparation effectuée » quand c\'est fait.');
     journal_('auto', 'rappel problème', r.id + ' n°' + n);
   });
 }

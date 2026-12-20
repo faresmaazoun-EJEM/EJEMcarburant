@@ -95,3 +95,12 @@ tr.sel td{background:color-mix(in srgb,var(--pri) 10%,transparent)}
 textarea{width:100%;font:inherit;font-size:16px;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
 .btn.rouge{background:var(--bad)}.btn.vert{background:var(--ok)}
 .dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;font-size:14px;margin-top:8px}
+/* Bandeau « Activer les messages du bureau » (notifications) */
+.ban{border:2px solid var(--sec);background:color-mix(in srgb,var(--sec) 10%,var(--card));border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.ban b{display:block;font-size:16px;margin-bottom:4px}
+.ban p{margin:0 0 8px;font-size:14px}
+.ban.bad{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,var(--card))}
+.ban ol{margin:6px 0 4px;padding-left:20px;font-size:14px}.ban li{margin-bottom:8px}
+.ban .err{text-align:left}
+.ios{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:6px;background:var(--card);border:1px solid var(--line);vertical-align:middle;margin:0 2px}
+.toast{position:fixed;left:16px;right:16px;bottom:84px;background:var(--ok,#1f8a4c);color:#fff;border-radius:12px;padding:12px;font-weight:700;text-align:center;z-index:9}

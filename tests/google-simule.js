@@ -52,8 +52,9 @@ function google(aujourdhui, extra) {
     UrlFetchApp: { fetch: (u, o) => ctx.reseau ? ctx.reseau(u, o) : ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ date: '2026-12-04', litres: 61.2, prix: 2.205, montant: 134.946, carte: '0602', solde: 1091.07, compteur: 116119 }) }] } }] }) }) },
     Logger: { log() {} }
   };
+  ctx.UrlFetchApp.fetchAll = (l) => l.map((r) => ctx.UrlFetchApp.fetch(r.url, r));
   vm.createContext(ctx);
-  ['Logique.gs', 'Code.gs', 'Admin.gs'].concat(extra || []).forEach((f) => vm.runInContext(fs.readFileSync(f.includes('/') ? f : __dirname + '/../apps-script/' + f, 'utf8'), ctx));
+  ['Logique.gs', 'Code.gs', 'Admin.gs', 'Push.gs'].concat(extra || []).forEach((f) => vm.runInContext(fs.readFileSync(f.includes('/') ? f : __dirname + '/../apps-script/' + f, 'utf8'), ctx));
   vm.runInContext(`aujourdhui_ = function () { return '${aujourdhui}'; }`, ctx);
   ctx.appel = (q) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(q) } }).t);
   ctx.mails = mails; ctx.feuilles = feuilles; ctx.props = props;

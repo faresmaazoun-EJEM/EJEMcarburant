@@ -14,6 +14,7 @@ Pourquoi : c'est le serveur gratuit qui reçoit les pleins, range les photos et 
    - `Logique.gs` (bouton **+** › Script, nom `Logique`) ← [apps-script/Logique.gs](../apps-script/Logique.gs)
    - `Gestion.gs` (bouton **+** › Script, nom `Gestion` : Google refuse un .gs et un .html de même nom) ← [apps-script/Admin.gs](../apps-script/Admin.gs)
    - `Admin.html` (bouton **+** › HTML, nom `Admin`) ← [apps-script/Admin.html](../apps-script/Admin.html)
+   - `Push.gs` (bouton **+** › Script, nom `Push`) ← [apps-script/Push.gs](../apps-script/Push.gs)
    - `Donnees.gs` (bouton **+** › Script, nom `Donnees`) ← fichier privé fourni dans le fil du projet (pas sur GitHub)
 4. **Enregistrer** (icône disquette).
 
@@ -75,3 +76,16 @@ L'admin vérifie elle-même le compte : même par l'URL publique des chauffeurs,
 - Chaque opération envoie un e-mail à vehicule@ejem.tn avec copie au chauffeur et la photo du ticket ou de la facture.
 - Chaque matin à 7 h : un e-mail si une vidange approche ou est dépassée, ou si une visite, une assurance ou une vignette arrive à J-30, J-7 ou est échue (un seul e-mail par seuil).
 - Un mois se verrouille le 2 du mois suivant, ou dès que tu cliques « Clôturer et recharger » : plus aucun ticket de ce mois ne peut être envoyé.
+
+## Messages du bureau en notification (OneSignal, gratuit, 10 min)
+Pourquoi : dans l'admin, onglet **Messages**, tu écris un texte et il arrive en notification sur le téléphone de tous les chauffeurs. Les rappels « document à renouveler » et « réparation en retard » partent aussi en notification.
+
+1. Crée un compte gratuit sur https://onesignal.com avec **contact@ejem.tn**.
+2. **New App/Website** › nom **EJEM Carburant** › plateforme **Web**.
+3. Type d'intégration : **Custom Code**. Site URL : `https://faresmaazoun-ejem.github.io` (sans rien après). Icône : le logo EJEM. Enregistre.
+4. **Settings › Keys & IDs** : copie l'**App ID** et crée une **App API Key** (Add Key).
+5. Apps Script › **Paramètres du projet** › **Propriétés du script** : ajoute `ONESIGNAL_APP_ID` (l'App ID) et `ONESIGNAL_KEY` (l'App API Key). Ne les colle jamais dans une conversation.
+6. Nouvelle version sur les 2 déploiements.
+7. Chaque chauffeur ouvre l'appli et appuie sur **Activer** dans le bandeau. Sur iPhone, il faut d'abord **Partager › Sur l'écran d'accueil** puis ouvrir l'appli depuis l'icône (iOS 16.4 ou plus).
+
+Le fichier `push/onesignal/OneSignalSDKWorker.js` de ce dépôt est le service de notifications : il est séparé de `sw.js` (appli hors ligne).

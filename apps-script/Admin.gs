@@ -40,7 +40,7 @@ function adminDonnees() {
   var chauffeurs = lire_onglet_('Chauffeurs').map(function (c) {
     var bloque = c.bloque_jusqua && new Date(c.bloque_jusqua) > new Date();
     return { email: c.email, prenom: c.prenom, nom: c.nom, tel: c.tel, vehicule_id: String(c.vehicule_id), statut: c.statut, bloque: !!bloque,
-      echecs: +c.echecs || 0, permis_cat: c.permis_cat, permis_exp: fmt_(c.permis_exp), remarque: c.remarque, pin: !!c.pin_hash, code: c.pin ? String(c.pin) : '' };
+      echecs: +c.echecs || 0, permis_cat: c.permis_cat, permis_exp: fmt_(c.permis_exp), remarque: c.remarque, pin: !!c.pin_hash, code: c.pin ? String(c.pin) : '', push: !!c.push_id };
   });
   var pleins = lire_onglet_('Pleins').map(function (r) {
     r.date = fmt_(r.date); r.mois = fmt_(r.mois).slice(0, 7);
@@ -54,7 +54,7 @@ function adminDonnees() {
     recharges: lire_onglet_('Recharges').map(function (r) { r.date = fmt_(r.date); r.mois = fmt_(r.mois).slice(0, 7); r.montant = +r.montant; return r; }),
     documents: docsLignes_().map(function (r) { ['date_fin', 'date_ia', 'date_prec'].forEach(function (k) { r[k] = fmt_(r[k]); }); return r; }),
     problemes: lire_onglet_('Problemes').map(function (r) { return vueProbleme_(r, auj); }),
-    params: params, cles: { gemini: !!props.getProperty('GEMINI_KEY'), mistral: !!props.getProperty('MISTRAL_KEY') },
+    params: params, cles: { gemini: !!props.getProperty('GEMINI_KEY'), mistral: !!props.getProperty('MISTRAL_KEY'), onesignal: !!(props.getProperty('ONESIGNAL_APP_ID') && props.getProperty('ONESIGNAL_KEY')) },
     registre: SpreadsheetApp.openById(props.getProperty('SHEET_ID')).getUrl(), moi: admin_() };
 }
 
