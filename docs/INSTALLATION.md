@@ -89,3 +89,8 @@ Pourquoi : dans l'admin, onglet **Messages**, tu écris un texte et il arrive en
 7. Chaque chauffeur ouvre l'appli et appuie sur **Activer** dans le bandeau. Sur iPhone, il faut d'abord **Partager › Sur l'écran d'accueil** puis ouvrir l'appli depuis l'icône (iOS 16.4 ou plus).
 
 Le fichier `push/onesignal/OneSignalSDKWorker.js` de ce dépôt est le service de notifications : il est séparé de `sw.js` (appli hors ligne).
+
+### Page Notifications et nouvelles versions (v4.10)
+- Chaque chauffeur a une entrée **Notifications** dans le menu du bas, avec une pastille rouge pour les non lus. Elle garde 3 mois de messages du bureau, de nouvelles versions et de ses propres rappels, **même s'il n'a pas activé les notifications**.
+- À chaque mise en ligne, mettre à jour `VERSION_APPLI` et `VERSION_NOTES` en haut de `Push.gs` (2-3 lignes simples, 300 caractères au plus). L'admin retrouve ce texte dans l'onglet **Messages**, le corrige si besoin et appuie sur **Annoncer à tous**. Rien ne part tout seul ; une version ne s'annonce qu'une fois.
+- Si OneSignal échoue ou si personne n'a activé, le message est quand même gardé dans la page Notifications ; l'admin voit « dans la page seulement ».

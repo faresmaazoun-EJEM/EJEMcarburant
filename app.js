@@ -66,9 +66,9 @@
     const v = data.vehicule;
     A.innerHTML = `<div class="top"><img src="logo.png" alt=""><div><b>Bonjour ${esc(data.chauffeur.prenom)}</b><small>${esc(v.nom)} · ${esc(v.immat)} · ${v.age < 1 ? 'moins d\'1 an' : v.age + (v.age > 1 ? ' ans' : ' an')}</small></div><button id="out">Se déconnecter</button></div>
       <div class="scr">${corps}</div>
-      <nav class="tabs">${[['a', '▦', 'Accueil'], ['p', '＋', 'Nouveau plein'], ['h', '☰', 'Historique'], ['d', '▤', 'Documents' + (data.reste && data.reste.length ? ` (${data.reste.length})` : '')]].map(([k, i, t]) => `<button data-t="${k}" class="${k === onglet ? 'on' : ''}"><i>${i}</i>${t}</button>`).join('')}</nav>`;
+      <nav class="tabs">${[['a', '▦', 'Accueil'], ['p', '＋', 'Nouveau plein'], ['h', '☰', 'Historique'], ['d', '▤', 'Documents' + (data.reste && data.reste.length ? ` (${data.reste.length})` : '')], ['n', '🔔', 'Notifications']].map(([k, i, t]) => `<button data-t="${k}" class="${k === onglet ? 'on' : ''}"><i>${i}</i>${t}${k === 'n' && nonLus() ? `<em class="dot" aria-label="${nonLus()} non lus">${nonLus() > 99 ? '99+' : nonLus()}</em>` : ''}</button>`).join('')}</nav>`;
     document.getElementById('out').onclick = () => { jeton = null; stock.set('jeton', null); data = null; login(); };
-    A.querySelectorAll('[data-t]').forEach((b) => b.onclick = () => ({ a: accueil, p: nouveau, h: historique, d: () => documents() })[b.dataset.t]());
+    A.querySelectorAll('[data-t]').forEach((b) => b.onclick = () => ({ a: accueil, p: nouveau, h: historique, d: () => documents(), n: () => notifications() })[b.dataset.t]());
     window.scrollTo(0, 0);
   }
 
@@ -568,7 +568,7 @@
       });
       const sc = document.createElement('script');
       sc.src = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js'; sc.defer = true;
-      sc.onerror = () => ko(new Error('Notifications indisponibles pour l\'instant (pas de réseau ?)'));
+      sc.onerror = () => ko(new Error('Notifications bloquées sur ce téléphone : vérifie le réseau, puis le « DNS privé » (Paramètres › Connexions) ou un bloqueur de pub. Tes messages restent dans l\'onglet Notifications.'));
       document.head.append(sc);
     });
     PUSH.chargement.catch(() => { PUSH.chargement = null; });
@@ -616,6 +616,29 @@
     } catch (e) { PUSH.attente = false; PUSH.msg = e.message; majBandeauPush(); }
   }
 
+  /* ---------- Page Notifications : messages du bureau, nouvelles versions et rappels (3 mois), même sans notifications activées ---------- */
+  const nonLus = () => (data && data.push && +data.push.nonLus) || 0;
+  const TYPES_N = { bureau: ['Message du bureau', 'nb'], version: ['Nouvelle version', 'nv'], rappel: ['Rappel', 'nr'] };
+  let filtreN = 'tout';
+  async function notifications() {
+    let r;
+    try { r = await attendre('Chargement…', () => api('notifs')); }
+    catch (e) { cadre('n', `<div class="alert warn">${esc(e.horsLigne ? '📵 Pas de réseau : les notifications s\'affichent quand le téléphone est connecté.' : e.message)}</div>`); return; }
+    if (data.push) data.push.nonLus = 0;
+    const dessiner = () => {
+      const liste = r.notifs.filter((n) => filtreN === 'tout' || n.type === filtreN);
+      cadre('n', `<div class="seg filtre">${[['tout', 'Tout'], ['bureau', 'Bureau'], ['version', 'Versions'], ['rappel', 'Rappels']].map(([k, t]) => `<button data-fn="${k}" class="${k === filtreN ? 'on' : ''}">${t}</button>`).join('')}</div>
+        ${liste.map((n) => { const [lib, k] = TYPES_N[n.type] || TYPES_N.bureau, neuf = n.le > r.vu; return `<div class="c nf ${k}${neuf ? ' neuf' : ''}"><div class="row"><b class="t">${lib}${neuf ? ' <span class="pill bad">nouveau</span>' : ''}</b><span class="mut">${esc(quandN(n.le))}</span></div><div>${esc(n.texte)}</div></div>`; }).join('') || '<div class="c mut">Rien pour l\'instant.</div>'}
+        <div class="mut" style="text-align:center">On garde les 3 derniers mois.</div>`);
+      A.querySelectorAll('[data-fn]').forEach((b) => b.onclick = () => { filtreN = b.dataset.fn; dessiner(); });
+    };
+    dessiner();
+  }
+  const quandN = (iso) => { const d = new Date(iso); if (isNaN(d)) return ''; const h = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }), j = d.toLocaleDateString('sv-SE'), auj = new Date().toLocaleDateString('sv-SE'); return j === auj ? 'aujourd\'hui, ' + h : d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }) + ', ' + h; };
+
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
-  jeton ? accueil() : login();
+  // Une notification touchée ouvre l'appli sur #notifs : on montre directement la page Notifications.
+  if (jeton) accueil().then(() => { if (location.hash === '#notifs' && data) { history.replaceState(null, '', location.pathname); notifications(); } });
+  else login();
+  window.addEventListener('hashchange', () => { if (location.hash === '#notifs' && data && jeton) { history.replaceState(null, '', location.pathname); notifications(); } });
 })();

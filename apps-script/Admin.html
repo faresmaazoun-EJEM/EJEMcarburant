@@ -475,35 +475,44 @@ function problemes() {
   });
 }
 
-/* ---------- Messages aux chauffeurs (notifications sur les téléphones) ---------- */
-let M = null, brouillon = '';
+/* ---------- Messages aux chauffeurs : messages du bureau et nouvelles versions (page Notifications + téléphones) ---------- */
+let M = null, brouillon = '', brouillonV = null;
 const MAXM = 200;
 const quand = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' à ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); };
 async function messages(relire) {
   if (!M || relire) { $('page').innerHTML = '<div class="wrap mut">Chargement…</div>'; M = await srv('adminMessages'); if (onglet !== 'm') return; }
-  const actifs = M.chauffeurs.filter((c) => c.actif).length, n = brouillon.length;
+  const actifs = M.chauffeurs.filter((c) => c.actif).length, nbc = M.chauffeurs.length, n = brouillon.length, V = M.version;
+  if (brouillonV == null || brouillonV.num !== V.num) brouillonV = { num: V.num, txt: V.notes };
+  const nv = brouillonV.txt.length;
   $('page').innerHTML = `<div class="cp"><h1>Messages aux chauffeurs</h1><button class="b" id="maj">Actualiser</button></div><div class="wrap">${bandeau()}
-   ${M.configure ? '' : '<div class="msg bad">OneSignal n\'est pas encore configuré : ajoute ONESIGNAL_APP_ID et ONESIGNAL_KEY dans Apps Script › Paramètres du projet › Propriétés du script, puis crée une nouvelle version.</div>'}
+   ${M.configure ? '' : '<div class="msg bad">OneSignal n\'est pas encore configuré : les messages sont gardés dans la page Notifications des chauffeurs, mais rien n\'arrive sur les téléphones. Ajoute ONESIGNAL_APP_ID et ONESIGNAL_KEY dans Apps Script › Paramètres du projet › Propriétés du script, puis crée une nouvelle version.</div>'}
+   ${V.annoncee ? `<div class="msg ok">✓ Version ${esc(V.num)} annoncée. La prochaine sera préparée ici à la prochaine mise en ligne.</div>` : `<div class="card" style="border:2px dashed #2b5fb4"><h3>📦 Nouvelle version à annoncer · v${esc(V.num)} <span class="pill info">préparé par Claude</span></h3>
+    <textarea id="vtxt" rows="3" maxlength="${V.max}" style="width:100%;font-size:16px">${esc(brouillonV.txt)}</textarea>
+    <div class="row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:6px"><span class="mut" id="vcnt">${nv} / ${V.max} caractères</span><button class="b p" id="venv" ${brouillonV.txt.trim() && nbc ? '' : 'disabled'}>Annoncer à tous</button></div>
+    <p class="mut">Relis et corrige si besoin. Rien ne part tout seul.</p></div>`}
    <div class="card"><h3>Message à tous les chauffeurs</h3>
     <textarea id="mtxt" rows="3" maxlength="${MAXM}" style="width:100%;font-size:16px" placeholder="Ex. : Demain, chargement à 6 h 30 au lieu de 7 h.">${esc(brouillon)}</textarea>
-    <div class="row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:6px"><span class="mut" id="mcnt">${n} / ${MAXM} caractères</span><button class="b p" id="menv" ${n && M.configure && actifs ? '' : 'disabled'}>Envoyer à tous</button></div>
-    <p class="mut">Le message arrive en notification sur le téléphone des chauffeurs en ✓. Rien n'est gardé dans leur appli. Pour un seul chauffeur, passe par WhatsApp.</p></div>
+    <div class="row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:6px"><span class="mut" id="mcnt">${n} / ${MAXM} caractères</span><button class="b p" id="menv" ${n && nbc ? '' : 'disabled'}>Envoyer à tous</button></div>
+    <p class="mut">Le message arrive en notification sur les téléphones en ✓ et reste 3 mois dans la page Notifications de chaque chauffeur. Pour un seul chauffeur, passe par WhatsApp.</p></div>
    <div class="card"><h3>Notifications sur les téléphones</h3><div class="tw"><table><tbody>
     ${M.chauffeurs.map((c) => `<tr><td>${esc(c.prenom + ' ' + c.nom)}</td><td class="mut">${esc(c.vehicule)}</td><td class="r"><span class="pill ${c.actif ? 'ok' : 'bad'}">${c.actif ? '✓ activé' : '✗ pas activé'}</span>${c.actif && c.depuis ? `<div class="mut">depuis le ${fd(c.depuis)}</div>` : ''}</td></tr>`).join('') || '<tr><td class="mut">Aucun chauffeur actif.</td></tr>'}
-    </tbody></table></div><p class="mut">✗ = ce chauffeur ne recevra pas le message : préviens-le par WhatsApp, ou demande-lui d'ouvrir l'appli et d'appuyer sur « Activer » dans le bandeau.</p></div>
-   <div class="card"><h3>Messages envoyés</h3><div class="tw"><table><thead><tr><th>Envoyé le</th><th>Message</th><th class="r">Reçu</th></tr></thead><tbody>
-    ${M.messages.map((m) => `<tr><td style="white-space:nowrap">${esc(quand(m.le))}<div class="mut">${esc(m.par.split('@')[0])}</div></td><td>${esc(m.texte)}${m.erreur ? `<div class="mut" style="color:var(--bad)">Non envoyé : ${esc(m.erreur)}</div>` : ''}</td>
-      <td class="r">${m.erreur ? '<span class="pill bad">échec</span>' : m.recus == null ? `<span class="pill">en cours (${m.envoyes} envoyé${m.envoyes > 1 ? 's' : ''})</span>` : `<span class="pill ${m.recus >= m.nb ? 'ok' : 'warn'}">reçu par ${m.recus} sur ${m.nb}</span>`}</td></tr>`).join('') || '<tr><td colspan="3" class="mut">Aucun message envoyé pour l\'instant.</td></tr>'}
-    </tbody></table></div><p class="mut">« Reçu » = arrivé sur le téléphone (selon OneSignal), pas forcément lu. Tout est aussi dans l'onglet « Messages » du registre.</p></div></div>`;
+    </tbody></table></div><p class="mut">✗ = rien sur son écran verrouillé, mais il verra le message dans sa page Notifications à sa prochaine ouverture. Pour qu'il le reçoive aussi sur son téléphone, demande-lui d'appuyer sur « Activer » dans le bandeau.</p></div>
+   <div class="card"><h3>Envois</h3><div class="tw"><table><thead><tr><th>Envoyé le</th><th>Message</th><th class="r">Reçu</th></tr></thead><tbody>
+    ${M.messages.map((m) => `<tr><td style="white-space:nowrap">${esc(quand(m.le))}<div class="mut">${esc(m.par.split('@')[0])}</div></td><td><span class="pill ${m.type === 'version' ? 'info' : ''}">${m.type === 'version' ? 'Nouvelle version' : 'Message du bureau'}</span> ${esc(m.texte)}${m.erreur ? `<div class="mut" style="color:var(--bad)">Pas de notification : ${esc(m.erreur)}</div>` : ''}</td>
+      <td class="r">${m.erreur ? '<span class="pill bad">dans la page seulement</span>' : m.recus == null ? `<span class="pill">en cours (${m.envoyes} envoyé${m.envoyes > 1 ? 's' : ''})</span>` : `<span class="pill ${m.recus >= m.nb ? 'ok' : 'warn'}">reçu par ${m.recus} sur ${m.nb}</span>`}</td></tr>`).join('') || '<tr><td colspan="3" class="mut">Aucun message envoyé pour l\'instant.</td></tr>'}
+    </tbody></table></div><p class="mut">« Reçu » = arrivé sur le téléphone (selon OneSignal), pas forcément lu. Les rappels automatiques ne sont pas dans cette liste : ils vont au seul chauffeur concerné. Tout est dans l'onglet « Messages » du registre.</p></div></div>`;
   const t = $('mtxt');
-  t.oninput = () => { brouillon = t.value.slice(0, MAXM); $('mcnt').textContent = brouillon.length + ' / ' + MAXM + ' caractères'; $('menv').disabled = !(brouillon.trim() && M.configure && actifs); };
+  t.oninput = () => { brouillon = t.value.slice(0, MAXM); $('mcnt').textContent = brouillon.length + ' / ' + MAXM + ' caractères'; $('menv').disabled = !(brouillon.trim() && nbc); };
+  const tv = $('vtxt');
+  if (tv) tv.oninput = () => { brouillonV.txt = tv.value.slice(0, V.max); $('vcnt').textContent = brouillonV.txt.length + ' / ' + V.max + ' caractères'; $('venv').disabled = !(brouillonV.txt.trim() && nbc); };
   $('maj').onclick = () => messages(true);
-  $('menv').onclick = async () => {
-    const txt = brouillon.trim();
-    if (!txt || !confirm(`Envoyer à ${M.chauffeurs.length} chauffeurs ?\n\n« ${txt} »\n\n${actifs} sur ${M.chauffeurs.length} ont activé les notifications.`)) return;
-    try { M = await srv('adminMessage', txt); brouillon = ''; flash = 'Message envoyé.'; } catch (e) { try { M = await srv('adminMessages'); } catch (x) { } flash = '!' + e.message; }
+  const envoi = async (fn, txt, titre, ok, apres) => {
+    if (!txt || !confirm(`${titre} à ${nbc} chauffeurs ?\n\n« ${txt} »\n\n${actifs} sur ${nbc} ont activé les notifications. Tous le verront dans leur page Notifications.`)) return;
+    try { M = await srv(fn, txt); apres(); flash = M.avertissement ? '!' + M.avertissement : ok; } catch (e) { try { M = await srv('adminMessages'); } catch (x) { } flash = '!' + e.message; }
     messages();
   };
+  $('menv').onclick = () => envoi('adminMessage', brouillon.trim(), 'Envoyer', 'Message envoyé.', () => { brouillon = ''; });
+  if ($('venv')) $('venv').onclick = () => envoi('adminVersion', brouillonV.txt.trim(), 'Annoncer la nouvelle version', 'Nouvelle version annoncée.', () => { });
 }
 
 /* ---------- Paramètres ---------- */

@@ -25,6 +25,11 @@ const FAUX_SDK = `(() => {
   window.OneSignalDeferred = { push: (f) => f(OS) };
 })();`;
 
+const NOTIFS = { vu: '2026-12-19T00:00:00.000Z', notifs: [
+  { le: '2026-12-20T10:00:00.000Z', type: 'version', texte: 'Version 4.10 : page Notifications.' },
+  { le: '2026-12-19T15:42:00.000Z', type: 'bureau', texte: 'Inventaire samedi 8 h.' },
+  { le: '2026-12-15T07:30:00.000Z', type: 'rappel', texte: 'Assurance à renouveler.' }] };
+
 async function ouvrir(b, { push = { app: 'app-ejem', id: '' }, perm = 'default', reponse = 'granted', appareil = {}, standalone = false } = {}) {
   const ctx = await b.newContext({ viewport: { width: 390, height: 800 }, ...appareil });
   await ctx.addInitScript(({ perm, reponse, standalone }) => {
@@ -41,7 +46,7 @@ async function ouvrir(b, { push = { app: 'app-ejem', id: '' }, perm = 'default',
   await p.route('https://cdn.onesignal.com/**', (r) => r.fulfill({ contentType: 'text/javascript', body: FAUX_SDK }));
   await p.route(API, (r) => {
     const q = JSON.parse(r.request().postData()); appels.push(q);
-    r.fulfill({ contentType: 'application/json', body: JSON.stringify(q.action === 'accueil' ? { ok: true, ...ACCUEIL, push } : q.action === 'push' ? { ok: true, id: q.id } : { ok: true }) });
+    r.fulfill({ contentType: 'application/json', body: JSON.stringify(q.action === 'accueil' ? { ok: true, ...ACCUEIL, push } : q.action === 'push' ? { ok: true, id: q.id } : q.action === 'notifs' ? { ok: true, ...NOTIFS } : { ok: true }) });
   });
   return { ctx, p, appels, erreurs };
 }
@@ -50,7 +55,7 @@ test('bandeau des messages du bureau : activation, iPhone, refus, déjà activé
   const srv = http.createServer((q, r) => {
     const f = path.join(RACINE, q.url === '/' ? 'index.html' : q.url.split('?')[0]);
     if (!f.startsWith(RACINE) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); }
-    r.writeHead(200, { 'Content-Type': f.endsWith('.js') ? 'text/javascript' : f.endsWith('.html') ? 'text/html' : 'application/octet-stream' });
+    r.writeHead(200, { 'Content-Type': f.endsWith('.js') ? 'text/javascript' : f.endsWith('.html') ? 'text/html' : f.endsWith('.css') ? 'text/css' : 'application/octet-stream' });
     r.end(fs.readFileSync(f));
   }).listen(0);
   const URL = `http://localhost:${srv.address().port}/`;
@@ -108,10 +113,26 @@ test('bandeau des messages du bureau : activation, iPhone, refus, déjà activé
     assert.deepEqual(o.appels.filter((q) => q.action === 'push').map((q) => q.id), ['']);
     await o.ctx.close();
 
-    // 6. OneSignal pas encore configuré : rien ne change pour le chauffeur.
-    o = await ouvrir(b, { push: { app: '', id: '' } });
+    // 6. OneSignal pas encore configuré : rien ne change pour le chauffeur, mais la page Notifications marche (pastille, liste, filtres).
+    o = await ouvrir(b, { push: { app: '', id: '', nonLus: 2 } });
     await o.p.goto(URL); await o.p.waitForSelector('.top');
     assert.equal(await o.p.$('#ban-push'), null);
+    assert.equal(await o.p.textContent('[data-t="n"] .dot'), '2');
+    await o.p.click('[data-t="n"]'); await o.p.waitForSelector('.nf');
+    assert.equal(await o.p.locator('.nf').count(), 3);
+    assert.equal(await o.p.locator('.nf.neuf').count(), 2);
+    assert.match(await o.p.textContent('.scr'), /Nouvelle version.*Version 4.10.*Message du bureau.*Inventaire.*Rappel.*Assurance/s);
+    assert.equal(await o.p.$('[data-t="n"] .dot'), null, 'pastille disparue');
+    await o.p.screenshot({ path: process.env.CAPTURE_N || '/dev/null' }).catch(() => { });
+    await o.p.click('[data-fn="rappel"]');
+    assert.equal(await o.p.locator('.nf').count(), 1);
+    assert.equal(o.erreurs.length, 0, o.erreurs.join());
+    await o.ctx.close();
+
+    // 7. Notification touchée : l'appli s'ouvre sur #notifs et montre directement la page.
+    o = await ouvrir(b, { push: { app: '', id: '', nonLus: 1 } });
+    await o.p.goto(URL + '#notifs'); await o.p.waitForSelector('.nf');
+    assert.ok(o.appels.some((q) => q.action === 'notifs'));
     await o.ctx.close();
   } finally { await b.close(); srv.close(); }
 });
