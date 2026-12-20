@@ -86,7 +86,7 @@ Pourquoi : dans l'admin, onglet **Messages**, tu écris un texte et il arrive en
 4. **Settings › Keys & IDs** : copie l'**App ID** et crée une **App API Key** (Add Key).
 5. Apps Script › **Paramètres du projet** › **Propriétés du script** : ajoute `ONESIGNAL_APP_ID` (l'App ID) et `ONESIGNAL_KEY` (l'App API Key). Ne les colle jamais dans une conversation.
 6. Nouvelle version sur les 2 déploiements.
-7. Chaque chauffeur ouvre l'appli et appuie sur **Activer** dans le bandeau. Sur iPhone, il faut d'abord **Partager › Sur l'écran d'accueil** puis ouvrir l'appli depuis l'icône (iOS 16.4 ou plus).
+7. Chaque chauffeur ouvre l'appli et ouvre la page **Notifications** (menu du bas) et appuie sur **Activer** (le bandeau n'est que là). Sur iPhone, il faut d'abord **Partager › Sur l'écran d'accueil** puis ouvrir l'appli depuis l'icône (iOS 16.4 ou plus).
 
 Le fichier `push/onesignal/OneSignalSDKWorker.js` de ce dépôt est le service de notifications : il est séparé de `sw.js` (appli hors ligne).
 

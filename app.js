@@ -100,7 +100,7 @@
     const h = data.hist.filter((x) => x.conso != null), mx = Math.max(v.objectif, ...h.map((x) => x.conso)) * 1.15;
     const graph = ch || !h.length ? '' : `<div class="c"><h3>Mes L/100 km sur 6 mois</h3><div class="chart"><i class="obj" style="bottom:${v.objectif / mx * 92}px"></i>${data.hist.map((x) => `<div>${x.conso == null ? '' : `<b style="font-size:11px;color:var(--ink)">${nf(x.conso, 1)}</b><span style="height:${x.conso / mx * 92}px;${x.conso > v.objectif ? 'background:var(--warn)' : ''}"></span>`}${MOIS[+x.mois.slice(5, 7) - 1]}</div>`).join('')}</div><div class="mut">Ligne rouge : objectif</div></div>`;
     const hl = horsLigne ? '<div class="alert warn">📵 Pas de réseau : chiffres du dernier chargement. Tu peux quand même préparer un plein.</div>' : '';
-    cadre('a', hl + bandeauPush() + bandeauAttente() + blocProblemes() + prof + photo + vid + sc + carte + budget + conso + act + docs + graph);
+    cadre('a', hl + bandeauAttente() + blocProblemes() + prof + photo + vid + sc + carte + budget + conso + act + docs + graph);
     const lien = document.getElementById('vers-docs'); if (lien) lien.onclick = () => documents();
     A.querySelectorAll('[data-att]').forEach((b) => b.onclick = () => reprendre(b.dataset.att));
     brancherProblemes();
@@ -530,7 +530,8 @@
   }
 
   /* ---------- Messages du bureau (notifications OneSignal) ----------
-   * Le bandeau revient à chaque ouverture tant que les notifications ne sont pas activées (choix de Fares).
+   * Le bandeau « Activer » est seulement dans la page Notifications ; il revient tant que ce n'est pas activé (choix de Fares, 20/12/2026).
+   * L'accueil vérifie en silence l'abonnement (notifications coupées dans les réglages, nouveau téléphone).
    * Sur iPhone, Apple n'envoie de notifications qu'à l'appli ajoutée à l'écran d'accueil (iOS 16.4 ou plus récent). */
   const PUSH = { os: null, chargement: null, attente: false, msg: '' };
   const estIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -627,10 +628,11 @@
     if (data.push) data.push.nonLus = 0;
     const dessiner = () => {
       const liste = r.notifs.filter((n) => filtreN === 'tout' || n.type === filtreN);
-      cadre('n', `<div class="seg filtre">${[['tout', 'Tout'], ['bureau', 'Bureau'], ['version', 'Versions'], ['rappel', 'Rappels']].map(([k, t]) => `<button data-fn="${k}" class="${k === filtreN ? 'on' : ''}">${t}</button>`).join('')}</div>
+      cadre('n', `${bandeauPush()}<div class="seg filtre">${[['tout', 'Tout'], ['bureau', 'Bureau'], ['version', 'Versions'], ['rappel', 'Rappels']].map(([k, t]) => `<button data-fn="${k}" class="${k === filtreN ? 'on' : ''}">${t}</button>`).join('')}</div>
         ${liste.map((n) => { const [lib, k] = TYPES_N[n.type] || TYPES_N.bureau, neuf = n.le > r.vu; return `<div class="c nf ${k}${neuf ? ' neuf' : ''}"><div class="row"><b class="t">${lib}${neuf ? ' <span class="pill bad">nouveau</span>' : ''}</b><span class="mut">${esc(quandN(n.le))}</span></div><div>${esc(n.texte)}</div></div>`; }).join('') || '<div class="c mut">Rien pour l\'instant.</div>'}
         <div class="mut" style="text-align:center">On garde les 3 derniers mois.</div>`);
       A.querySelectorAll('[data-fn]').forEach((b) => b.onclick = () => { filtreN = b.dataset.fn; dessiner(); });
+      brancherPush(false);
     };
     dessiner();
   }

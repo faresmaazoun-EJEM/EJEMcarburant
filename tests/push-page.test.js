@@ -59,11 +59,13 @@ test('bandeau des messages du bureau : activation, iPhone, refus, déjà activé
     r.end(fs.readFileSync(f));
   }).listen(0);
   const URL = `http://localhost:${srv.address().port}/`;
+  // Le bandeau « Activer » n'est que dans la page Notifications (choix de Fares, 20/12/2026), jamais sur l'accueil.
+  const versNotifs = async (p) => { await p.waitForSelector('[data-t="n"]'); assert.equal(await p.$('#ban-push'), null, 'pas de bandeau sur l\'accueil'); await p.click('[data-t="n"]'); };
   const b = await chromium.launch();
   try {
     // 1. Android : bandeau, appui sur Activer, le serveur reçoit l'abonnement, le bandeau disparaît.
     let o = await ouvrir(b);
-    await o.p.goto(URL);
+    await o.p.goto(URL); await versNotifs(o.p);
     await o.p.waitForSelector('#push-act');
     assert.match(await o.p.textContent('#ban-push'), /Activer les messages du bureau/);
     const init = await o.p.evaluate(() => window.__init);
@@ -79,7 +81,7 @@ test('bandeau des messages du bureau : activation, iPhone, refus, déjà activé
 
     // 2. Refus dans la fenêtre du téléphone : bandeau rouge avec la marche à suivre.
     o = await ouvrir(b, { reponse: 'denied' });
-    await o.p.goto(URL); await o.p.click('#push-act');
+    await o.p.goto(URL); await versNotifs(o.p); await o.p.click('#push-act');
     await o.p.waitForSelector('#ban-push.bad');
     assert.match(await o.p.textContent('#ban-push'), /bloqués.*Infos sur l'appli/s);
     assert.equal(o.appels.filter((q) => q.action === 'push').length, 0);
@@ -87,14 +89,14 @@ test('bandeau des messages du bureau : activation, iPhone, refus, déjà activé
 
     // 3. iPhone dans Safari (pas sur l'écran d'accueil) : explication en 3 étapes, pas de bouton, OneSignal pas chargé.
     o = await ouvrir(b, { appareil: { userAgent: devices['iPhone 13'].userAgent } });
-    await o.p.goto(URL); await o.p.waitForSelector('#ban-push');
+    await o.p.goto(URL); await versNotifs(o.p); await o.p.waitForSelector('#ban-push');
     assert.match(await o.p.textContent('#ban-push'), /Sur l'écran d'accueil/);
     assert.equal(await o.p.$('#push-act'), null);
     assert.equal(await o.p.evaluate(() => !!window.__init), false);
     await o.ctx.close();
     // iPhone, appli ouverte depuis l'écran d'accueil : bouton Activer.
     o = await ouvrir(b, { appareil: { userAgent: devices['iPhone 13'].userAgent }, standalone: true });
-    await o.p.goto(URL); await o.p.waitForSelector('#push-act');
+    await o.p.goto(URL); await versNotifs(o.p); await o.p.waitForSelector('#push-act');
     await o.ctx.close();
 
     // 4. Déjà activé et toujours autorisé : pas de bandeau, pas de nouvel envoi au serveur.
@@ -108,7 +110,7 @@ test('bandeau des messages du bureau : activation, iPhone, refus, déjà activé
 
     // 5. Notifications coupées depuis les réglages : le serveur est prévenu (✗ dans l'admin) et le bandeau revient.
     o = await ouvrir(b, { push: { app: 'app-ejem', id: ABO }, perm: 'denied' });
-    await o.p.goto(URL); await o.p.waitForSelector('#ban-push.bad');
+    await o.p.goto(URL); await versNotifs(o.p); await o.p.waitForSelector('#ban-push.bad');
     await o.p.waitForTimeout(200);
     assert.deepEqual(o.appels.filter((q) => q.action === 'push').map((q) => q.id), ['']);
     await o.ctx.close();
