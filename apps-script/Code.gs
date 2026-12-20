@@ -12,7 +12,7 @@ var ONGLETS = {
     'vid_intervalle', 'vid_compteur', 'vid_date', 'huile', 'doc_visite', 'doc_assurance', 'assureur', 'doc_vignette',
     'photo_id', 'odoo_id', 'statut', 'retrait_motif', 'vid_prochaine', 'vid_facture'],
   Chauffeurs: ['email', 'prenom', 'nom', 'tel', 'vehicule_id', 'pin_hash', 'sel', 'statut', 'echecs', 'bloque_jusqua',
-    'permis_cat', 'permis_exp', 'remarque', 'pin', 'push_id', 'push_le'],
+    'permis_cat', 'permis_exp', 'remarque', 'pin', 'push_id', 'push_le', 'notifs_vu'],
   Pleins: ['id', 'envoye_le', 'date', 'mois', 'vehicule_id', 'chauffeur_email', 'type', 'station', 'litres', 'prix',
     'montant', 'carte', 'compteur', 'solde_lu', 'ia', 'corrige', 'statut', 'alertes', 'photo_ticket', 'photo_compteur',
     'motif', 'envoye_odoo', 'effets', 'historique', 'heure', 'source', 'empreintes'],
@@ -21,7 +21,7 @@ var ONGLETS = {
     'photo', 'photo2', 'mime', 'statut', 'motif', 'decide_par', 'decide_le'],
   Problemes: ['id', 'signale_le', 'vehicule_id', 'chauffeur_email', 'urgence', 'delai_j', 'echeance', 'problemes', 'details', 'compteur', 'photos',
     'statut', 'clos_le', 'clos_par', 'montant', 'garage', 'travaux', 'compteur_rep', 'factures', 'motif', 'rappels', 'dernier_rappel'],
-  Messages: ['id', 'envoye_le', 'par', 'type', 'texte', 'destinataires', 'nb', 'envoyes', 'recus', 'onesignal_id', 'erreur'],
+  Messages: ['id', 'envoye_le', 'par', 'type', 'texte', 'destinataires', 'nb', 'envoyes', 'recus', 'onesignal_id', 'erreur', 'version'],
   Sessions: ['jeton', 'email', 'expire'],
   Parametres: ['cle', 'valeur'],
   Journal: ['date', 'qui', 'action', 'detail']
@@ -98,7 +98,7 @@ function doPost(e) {
     var q = JSON.parse(e.postData.contents);
     var actions = { connexion: connexion_, accueil: accueil_, lire: lire_, controler: controler_, enregistrer: enregistrer_, modifier: modifier_,
       annuler: annuler_, historique: historique_, documents: documents_, lireDocument: lireDocument_, envoyerDocument: envoyerDocument_,
-      problemes: problemes_, signaler: signaler_, reparer: reparer_, annulerProbleme: annulerProbleme_, push: push_ };
+      problemes: problemes_, signaler: signaler_, reparer: reparer_, annulerProbleme: annulerProbleme_, push: push_, notifs: notifs_ };
     if (!actions[q.action]) throw new Error('Action inconnue');
     r = actions[q.action](q);
     r.ok = true;

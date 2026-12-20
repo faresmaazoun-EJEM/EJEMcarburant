@@ -33,10 +33,10 @@ const jeton = (g, p) => g.appel({ action: 'connexion', email: p + '@ejem.tn', pi
 test('le téléphone s\'abonne : l\'accueil donne l\'appli OneSignal, l\'admin passe en ✓', () => {
   const g = preparer('2026-12-20');
   const j = jeton(g, 'mohamed');
-  assert.deepEqual(g.appel({ action: 'accueil', jeton: j }).push, { app: 'app-ejem', id: '' });
+  assert.deepEqual(g.appel({ action: 'accueil', jeton: j }).push, { app: 'app-ejem', id: '', nonLus: 0 });
   assert.equal(g.appel({ action: 'push', jeton: j, id: 'pas-un-id' }).erreur, 'Abonnement aux notifications invalide');
   assert.equal(g.appel({ action: 'push', jeton: j, id: ABO[0] }).ok, true);
-  assert.deepEqual(g.appel({ action: 'accueil', jeton: j }).push, { app: 'app-ejem', id: ABO[0] });
+  assert.deepEqual(g.appel({ action: 'accueil', jeton: j }).push, { app: 'app-ejem', id: ABO[0], nonLus: 0 });
   g.utilisateur = 'fares@ejem.tn';
   assert.deepEqual(g.adminMessages().chauffeurs.map((c) => [c.prenom, c.actif]), [['Mohamed', true], ['Moheddine', false], ['Nidhal', false]]);
   assert.equal(g.adminDonnees().chauffeurs.find((c) => c.prenom === 'Mohamed').push, true);
@@ -65,7 +65,7 @@ test('« Envoyer à tous » : un seul envoi vers les téléphones abonnés, trac
   assert.equal(corps.app_id, 'app-ejem'); assert.equal(corps.target_channel, 'push');
   assert.deepEqual(corps.include_subscription_ids, [ABO[0], ABO[1]]);
   assert.equal(corps.contents.en, 'Demain, chargement à 6 h 30 au lieu de 7 h.'); assert.equal(corps.contents.fr, corps.contents.en);
-  assert.equal(corps.headings.en, 'Message du bureau'); assert.match(corps.web_url, /EJEMcarburant\/$/);
+  assert.equal(corps.headings.en, 'Message du bureau'); assert.match(corps.web_url, /EJEMcarburant\/#notifs$/);
   // Liste de l'admin : reçu relu chez OneSignal (2 sur 3 chauffeurs actifs, Nidhal n'a pas activé).
   assert.equal(r.messages.length, 1);
   assert.deepEqual([r.messages[0].nb, r.messages[0].envoyes, r.messages[0].recus], [3, 2, 2]);
@@ -79,7 +79,7 @@ test('« Envoyer à tous » : un seul envoi vers les téléphones abonnés, trac
   assert.throws(() => g.adminMessage('Coucou'), /réservé/);
 });
 
-test('abonnement refusé par OneSignal : le chauffeur repasse en ✗ ; échec complet signalé à l\'admin', () => {
+test('abonnement refusé par OneSignal : le chauffeur repasse en ✗ ; échec signalé à l\'admin, message gardé dans la page', () => {
   const g = preparer('2026-12-20');
   g.appel({ action: 'push', jeton: jeton(g, 'mohamed'), id: ABO[0] });
   g.appel({ action: 'push', jeton: jeton(g, 'moheddine'), id: ABO[1] });
@@ -89,14 +89,18 @@ test('abonnement refusé par OneSignal : le chauffeur repasse en ✗ ; échec co
   assert.equal(r.messages[0].envoyes, 1);
   assert.deepEqual(r.chauffeurs.map((c) => c.actif), [true, false, false]);
   g.reponse = () => ({ id: '', errors: ['All included players are not subscribed'] });
-  assert.throws(() => g.adminMessage('Deuxième'), /Message non envoyé/);
+  assert.match(g.adminMessage('Deuxième').avertissement, /Gardé dans la page Notifications.*not subscribed/);
   const m = g.adminMessages();
   assert.match(m.messages[0].erreur, /not subscribed/); assert.equal(m.chauffeurs[0].actif, false);
-  assert.throws(() => g.adminMessage('Troisième'), /Aucun chauffeur/);
-  // Pas de clés : message clair.
+  // Plus personne d'abonné : rien ne part vers OneSignal, mais le message reste dans la page de chaque chauffeur.
+  const n = g.envois.length;
+  assert.match(g.adminMessage('Troisième').avertissement, /Aucun téléphone abonné/); assert.equal(g.envois.length, n);
+  // Pas de clés : même chose, message clair.
+  g.appel({ action: 'push', jeton: jeton(g, 'nidhal'), id: ABO[2] });
   delete g.props.ONESIGNAL_KEY;
-  assert.throws(() => g.adminMessage('Quatrième'), /pas encore configuré/);
+  assert.match(g.adminMessage('Quatrième').avertissement, /OneSignal non configuré/);
   assert.equal(g.adminMessages().configure, false);
+  assert.deepEqual(g.appel({ action: 'notifs', jeton: jeton(g, 'nidhal') }).notifs.map((x) => x.texte), ['Quatrième', 'Troisième', 'Deuxième', 'Route fermée']);
 });
 
 test('rappels automatiques en notification : document à renouveler et réparation en retard, sans bloquer les e-mails', () => {
@@ -127,4 +131,39 @@ test('rappels automatiques en notification : document à renouveler et réparati
   g.aujourdhui_ = () => '2027-01-04'; g.alertesQuotidiennes();
   assert.ok(g.mails.length > avant);
   assert.ok(g.lire_onglet_('Journal').some((l) => l.action === 'rappel en échec'));
+});
+
+test('page Notifications : messages et versions pour tous, rappels pour le seul concerné, pastille de non lus, 3 mois', () => {
+  const g = preparer('2026-12-20');
+  g.appel({ action: 'push', jeton: jeton(g, 'mohamed'), id: ABO[0] });
+  g.utilisateur = 'fares@ejem.tn';
+  // Ancien message de plus de 3 mois : plus montré.
+  g.ajouter_('Messages', { id: 'vieux', envoye_le: '2026-09-01T08:00:00.000Z', par: 'fares@ejem.tn', type: 'manuel', texte: 'Vieux message' });
+  g.adminMessage('Inventaire samedi 8 h');
+  g.alertesQuotidiennes(); // rappel assurance du Ducato pour Mohamed seulement
+  const jn = jeton(g, 'nidhal'), jm = jeton(g, 'mohamed');
+  // Nidhal n'a pas activé les notifications : il voit quand même le message, pas le rappel de Mohamed.
+  assert.equal(g.appel({ action: 'accueil', jeton: jn }).push.nonLus, 1);
+  assert.equal(g.appel({ action: 'accueil', jeton: jm }).push.nonLus, 2);
+  const r = g.appel({ action: 'notifs', jeton: jm });
+  assert.deepEqual(r.notifs.map((n) => n.type).sort(), ['bureau', 'rappel']);
+  assert.equal(r.vu, '');
+  assert.equal(g.appel({ action: 'notifs', jeton: jn }).notifs.length, 1);
+  // Page ouverte : la pastille disparaît.
+  assert.equal(g.appel({ action: 'accueil', jeton: jm }).push.nonLus, 0);
+  assert.notEqual(g.appel({ action: 'notifs', jeton: jm }).vu, '');
+  // Nouvelle version : texte préparé, relu par l'admin, annoncé une seule fois.
+  const v = g.adminMessages().version;
+  assert.equal(v.annoncee, false); assert.ok(v.notes.length <= v.max); assert.equal(v.max, 300);
+  assert.throws(() => g.adminVersion('x'.repeat(301)), /300 caractères/);
+  const n = g.envois.length;
+  for (const t = Date.now(); Date.now() <= t + 1;) { } // la version part après la lecture de la page
+  const a = g.adminVersion('Version ' + v.num + ' : nouvelle page Notifications.');
+  assert.equal(g.envois.length, n + 1); assert.equal(g.envois[n].corps.headings.en, 'Nouvelle version');
+  assert.equal(a.version.annoncee, true);
+  assert.equal(a.messages[0].type, 'version'); assert.equal(a.messages[1].type, 'bureau');
+  assert.throws(() => g.adminVersion('encore'), /déjà annoncée/);
+  assert.equal(g.lire_onglet_('Messages').find((m) => m.type === 'version').version, v.num);
+  assert.equal(g.appel({ action: 'notifs', jeton: jn }).notifs[0].type, 'version');
+  assert.equal(g.appel({ action: 'accueil', jeton: jm }).push.nonLus, 1);
 });
