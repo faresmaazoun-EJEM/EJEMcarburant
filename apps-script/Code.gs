@@ -688,10 +688,10 @@ function texteSources_(src) {
 
 /** Déclencheur quotidien (7 h) : vidanges et documents qui arrivent à échéance, un seul e-mail par seuil. */
 function alertesQuotidiennes() {
-  nettoyerSessions_();
+  try { nettoyerSessions_(); } catch (e) { journal_('auto', 'nettoyage des sessions en échec', String(e.message || e)); }
   try { repriseQuotidienne_(); } catch (e) { journal_('auto', 'reprise Odoo en échec', String(e.message || e)); }
   try { rappelsProblemes_(); } catch (e) { journal_('auto', 'rappels problèmes en échec', String(e.message || e)); }
-  try { clotureAuto_(); } catch (e) { journal_('auto', 'clôture en échec', String(e.message || e)); }
+  clotureQuotidienne_();
   var auj = aujourdhui_(), props = PropertiesService.getScriptProperties(), msgs = [], perso = {};
   var actifs = lire_onglet_('Chauffeurs').filter(function (c) { return c.statut === 'Actif'; });
   // Échéance d'un document : une ligne pour l'admin et une pour le chauffeur concerné (décision de Fares).

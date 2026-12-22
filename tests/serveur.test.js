@@ -81,6 +81,7 @@ test('vidange : met à jour la dernière vidange du véhicule', () => {
 
 test('alertes quotidiennes : un seul e-mail par seuil', () => {
   const g = google('2026-12-05'); preparer(g);
+  g.ecrireParams_({ ...g.params_(), mois_clos: '2026-11' }); // le 5, novembre est déjà clos : pas d'e-mail de clôture ici
   g.alertesQuotidiennes();
   assert.equal(g.mails.length, 1);
   assert.match(g.mails[0].htmlBody, /vidange dans 551 km/); assert.match(g.mails[0].htmlBody, /Assurance expire dans 23 j/);
