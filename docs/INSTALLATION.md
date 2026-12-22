@@ -15,6 +15,7 @@ Pourquoi : c'est le serveur gratuit qui reçoit les pleins, range les photos et 
    - `Gestion.gs` (bouton **+** › Script, nom `Gestion` : Google refuse un .gs et un .html de même nom) ← [apps-script/Admin.gs](../apps-script/Admin.gs)
    - `Admin.html` (bouton **+** › HTML, nom `Admin`) ← [apps-script/Admin.html](../apps-script/Admin.html)
    - `Push.gs` (bouton **+** › Script, nom `Push`) ← [apps-script/Push.gs](../apps-script/Push.gs)
+   - `Personnel.gs` (bouton **+** › Script, nom `Personnel`) ← [apps-script/Personnel.gs](../apps-script/Personnel.gs)
    - `Donnees.gs` (bouton **+** › Script, nom `Donnees`) ← fichier privé fourni dans le fil du projet (pas sur GitHub)
 4. **Enregistrer** (icône disquette).
 
@@ -68,9 +69,9 @@ L'admin vérifie elle-même le compte : même par l'URL publique des chauffeurs,
 3. Après 1 à 2 minutes, la page est en ligne : https://faresmaazoun-ejem.github.io/EJEMcarburant/
 
 ## 8/8 · Donner l'appli aux chauffeurs (5 min)
-1. Envoie à chaque chauffeur le lien de la page, son e-mail et son PIN.
+1. Propriétés du script : `STOCK_SHEET_ID` (identifiant de la feuille « EJEM Inventaire – données ») et `STOCK_TEL` (le lien d'activation d'EJEM Stock, entier : admin Stock › Magasin Lac › Zones et accès › Copier). Puis admin › Chauffeurs › « Reprendre d'Odoo » : les CIN (empreintes) et les photos arrivent. Envoie ensuite le lien de la page.
 2. Sur son téléphone : ouvrir le lien dans Chrome › menu ⋮ › **Ajouter à l'écran d'accueil** (iPhone : Safari › Partager › **Sur l'écran d'accueil**).
-3. Il se connecte une fois avec e-mail + PIN ; le téléphone retient l'e-mail.
+3. Il touche son visage puis tape son numéro de CIN ; le téléphone reste connecté 30 jours. Les prénoms et les photos sont visibles par toute personne qui a l'adresse (choix de Fares).
 
 ## Ce qui tourne tout seul
 - Chaque opération envoie un e-mail à vehicule@ejem.tn avec copie au chauffeur et la photo du ticket ou de la facture.

@@ -120,6 +120,14 @@ const vehiculeDe = (id) => D.vehicules.find((v) => String(v.id) === String(id));
 const f = (l, html) => `<div class="fl"><label>${l}</label>${html}</div>`;
 const inp = (k, val, t = 'text') => `<input data-k="${k}" type="${t}" value="${esc(val)}">`;
 const lirechamps = () => { const o = {}; document.querySelectorAll('[data-k]').forEach((e) => o[e.dataset.k] = e.value); return o; };
+/** Photo d'un chauffeur : carré centré de 200 px, léger pour l'écran de connexion. */
+async function portrait(fichier) {
+  const i = await createImageBitmap(fichier), c = document.createElement('canvas'), n = Math.min(i.width, i.height);
+  c.width = c.height = 200;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 200, 200);
+  g.drawImage(i, (i.width - n) / 2, (i.height - n) / 2, n, n, 0, 0, 200, 200);
+  return c.toDataURL('image/jpeg', .85).split(',')[1];
+}
 async function photo(fichier) {
   const img = await createImageBitmap(fichier), k = Math.min(1, 1200 / Math.max(img.width, img.height)), c = document.createElement('canvas');
   c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
@@ -229,26 +237,32 @@ function vehicules() {
 function chauffeurs() {
   const C = D.chauffeurs, x = sel.c === 'nouveau' ? { email: '', statut: 'Actif', nouveau: true } : (C.find((c) => c.email === sel.c) || C[0]);
   sel.c = x ? (x.nouveau ? 'nouveau' : x.email) : null;
-  $('page').innerHTML = `<div class="cp"><h1>Chauffeurs</h1><button class="b" id="nc">Nouveau chauffeur</button>${x ? '<button class="b p" id="save">Enregistrer</button>' : ''}</div>
+  $('page').innerHTML = `<div class="cp"><h1>Chauffeurs</h1><button class="b" id="odoo">Reprendre d'Odoo</button><button class="b" id="nc">Nouveau chauffeur</button>${x ? '<button class="b p" id="save">Enregistrer</button>' : ''}</div>
   <div class="wrap">${bandeau()}<div class="main"><div class="list">${C.map((c) => { const v = vehiculeDe(c.vehicule_id); const j = c.permis_exp ? joursAvant(c.permis_exp, D.aujourdhui) : null;
-    return `<button class="vc ${c === x ? 'on' : ''} ${c.statut !== 'Actif' ? 'off' : ''}" data-c="${esc(c.email)}"><span class="ph">👤</span><span><b>${esc(c.prenom + ' ' + c.nom)}</b><br><span class="mut">${esc(v ? v.nom + ' · ' + v.immat : 'sans véhicule')}</span><span class="pills">${c.statut !== 'Actif' ? '<span class="pill bad">Retiré</span>' : ''}${c.bloque ? '<span class="pill bad">Bloqué</span>' : ''}${!c.pin ? '<span class="pill warn">PIN à définir</span>' : ''}${j != null && j <= 30 ? `<span class="pill ${j < 0 ? 'bad' : 'warn'}">Permis ${j < 0 ? 'expiré' : j + ' j'}</span>` : ''}</span></span></button>`; }).join('')}</div>
+    return `<button class="vc ${c === x ? 'on' : ''} ${c.statut !== 'Actif' ? 'off' : ''}" data-c="${esc(c.email)}">${c.photo ? `<img class="ph" src="${c.photo}" alt="">` : '<span class="ph">👤</span>'}<span><b>${esc(c.prenom + ' ' + c.nom)}</b><br><span class="mut">${esc(v ? v.nom + ' · ' + v.immat : 'sans véhicule')}</span><span class="pills">${c.statut !== 'Actif' ? '<span class="pill bad">Retiré</span>' : ''}${c.bloque ? '<span class="pill bad">Bloqué</span>' : ''}${!c.pin ? '<span class="pill warn">Code à définir</span>' : ''}${j != null && j <= 30 ? `<span class="pill ${j < 0 ? 'bad' : 'warn'}">Permis ${j < 0 ? 'expiré' : j + ' j'}</span>` : ''}</span></span></button>`; }).join('')}</div>
   ${x ? `<div class="card"><div class="inl" style="justify-content:space-between"><h2 style="font-size:22px;margin:0">${esc(x.nouveau ? 'Nouveau chauffeur' : x.prenom + ' ' + x.nom)}</h2>
-   ${x.nouveau ? '' : `<div class="inl">${x.bloque ? '<button class="b s" id="unb">Débloquer</button>' : ''}${x.statut === 'Actif' ? '<button class="b ko" id="off">Retirer le chauffeur</button>' : '<button class="b s" id="on">Réactiver</button>'}</div>`}</div>
+   ${x.nouveau ? '' : `<div class="inl"><label class="b" style="cursor:pointer">📷 Photo<input type="file" accept="${IMG}" id="phc" hidden></label>${x.bloque ? '<button class="b s" id="unb">Débloquer</button>' : ''}${x.statut === 'Actif' ? '<button class="b ko" id="off">Retirer le chauffeur</button>' : '<button class="b s" id="on">Réactiver</button>'}</div>`}</div>
    <h3>Identité et accès</h3><div class="grp">
     ${f('Prénom', inp('prenom', x.prenom))}${f('Nom', inp('nom', x.nom))}
-    ${f('E-mail (connexion + copies)', inp('email', x.email, 'email'))}${f('Téléphone', inp('tel', x.tel))}
+    ${f('E-mail (copies et rappels)', inp('email', x.email, 'email'))}${f('Téléphone', inp('tel', x.tel))}
     ${f('Véhicule', `<select data-k="vehicule_id"><option value="">—</option>${D.vehicules.filter((v) => v.statut !== 'Retiré').map((v) => `<option value="${v.id}" ${String(v.id) === String(x.vehicule_id) ? 'selected' : ''}>${esc(v.nom + ' · ' + v.immat)}</option>`).join('')}</select>`)}
-    ${x.nouveau ? '' : f('Code PIN', `<span class="inl">${x.code ? `<b style="font-size:18px;letter-spacing:2px">${esc(x.code)}</b>` : ''}<input id="np" inputmode="numeric" placeholder="4 à 6 chiffres" style="width:130px"><button class="b" id="pok">${x.pin ? 'Changer' : 'Définir'}</button></span>`)}
+    ${x.nouveau ? '' : f('Code de connexion', `<span class="inl">${x.code ? `<b style="font-size:18px;letter-spacing:2px">${esc(x.code)}</b>` : x.cin ? '<b>CIN (Odoo)</b>' : ''}<input id="np" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="autre code" style="width:110px"><button class="b" id="pok">${x.pin ? 'Changer' : 'Définir'}</button></span>`)}
    </div>
    <h3>Permis</h3>${x.nouveau ? `<div class="grp">${f('Expiration', inp('permis_exp', '', 'date'))}</div>` : blocDoc('permis', x.email, x.permis_exp, 'permis_exp')}<div class="grp">${f('Catégorie(s)', inp('permis_cat', x.permis_cat))}${f('Remarque', inp('remarque', x.remarque))}</div>
-   <p class="mut">5 PIN faux = compte bloqué 15 min. Le PIN est visible ici seulement (comptes ejem.tn).${x.nouveau ? ' Enregistre d\'abord, puis définis le PIN.' : ''}</p>
+   <p class="mut">Le chauffeur touche son visage puis tape ce code : son numéro de CIN. Le CIN et la photo viennent de sa fiche Odoo, chaque matin ou avec « Reprendre d\'Odoo ». Un autre code de 4 à 6 chiffres reste possible : il n\'est jamais remplacé et déconnecte son téléphone. 5 codes faux = bloqué 15 min.${x.nouveau ? ' Enregistre d\'abord, puis clique « Reprendre d\'Odoo ».' : ''}</p>
   </div>` : '<div class="card mut">Aucun chauffeur.</div>'}</div></div>`;
   document.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => { sel.c = b.dataset.c; chauffeurs(); });
   $('nc').onclick = () => { sel.c = 'nouveau'; chauffeurs(); };
+  $('odoo').onclick = async () => {
+    const r = await srv('adminReprendreOdoo'), l = (t, n) => n.length ? t + ' : ' + n.join(', ') + '. ' : '';
+    flash = (l('CIN repris', r.codes) + l('Photos reprises', r.photos) + l('Accès coupé (fiche archivée dans Odoo)', r.partis) + l('Introuvable dans EJEM Stock', r.absents) + r.erreur) || 'Tout est déjà à jour avec Odoo.';
+    await charger();
+  };
   if (!x) return;
   $('save').onclick = async () => { const o = lirechamps(); await srv('adminEnregistrerChauffeur', o, x.nouveau ? '' : x.email); sel.c = o.email.trim().toLowerCase(); flash = 'Chauffeur enregistré.'; await charger(); };
   brancherDocs();
-  if ($('pok')) $('pok').onclick = async () => { await srv('adminPin', x.email, $('np').value.trim()); flash = 'PIN enregistré. Transmets-le à ' + x.prenom + ' de vive voix ; il ne sera plus affiché.'; await charger(); };
+  if ($('pok')) $('pok').onclick = async () => { await srv('adminPin', x.email, $('np').value.trim()); flash = 'Code de ' + x.prenom + ' enregistré.'; await charger(); };
+  if ($('phc')) $('phc').onchange = async (e) => { if (e.target.files[0]) { await srv('adminPhotoChauffeur', x.email, await portrait(e.target.files[0])); flash = 'Photo de ' + x.prenom + ' enregistrée.'; await charger(); } };
   if ($('unb')) $('unb').onclick = async () => { await srv('adminDebloquer', x.email); await charger(); };
   if ($('off')) $('off').onclick = async () => { if (!confirm('Retirer ' + x.prenom + ' ? Son accès est coupé tout de suite, son historique est gardé.')) return; await srv('adminStatutChauffeur', x.email, true); await charger(); };
   if ($('on')) $('on').onclick = async () => { await srv('adminStatutChauffeur', x.email, false); await charger(); };

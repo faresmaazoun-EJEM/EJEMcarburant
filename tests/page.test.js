@@ -40,7 +40,8 @@ test('connexion, accueil, plein lu par l\'IA, envoi, historique, sur téléphone
   await p.route(API, async (r) => {
     const q = JSON.parse(r.request().postData()); appels.push(q);
     const rep = {
-      connexion: q.pin === '1234' ? { ok: true, jeton: 'J1', ...ACCUEIL } : { ok: false, erreur: 'E-mail ou code incorrect (4 essais restants)' },
+      visages: { ok: true, gens: [{ id: 'v1', nom: 'Nidhal', vehicule: 'Iveco Daily 35C15', cin: true, photo: null }, { id: 'v2', nom: 'Riadh', vehicule: 'Fiat Doblo', cin: false, photo: 'data:image/png;base64,' + photoPng.toString('base64') }] },
+      connexion_visage: q.pin === '01234567' ? { ok: true, jeton: 'J1', mail: 'nidhal@ejem.tn', ...ACCUEIL } : { ok: false, erreur: 'Code incorrect (4 essais restants)' },
       accueil: { ok: true, ...ACCUEIL },
       lire: { ok: true, lu: { date: '2026-12-04', station: 'Total Radès', litres: 61.2, prix: 2.205, montant: 134.946, carte: '0602', solde: 1091.07, compteur: 116581 } },
       controler: { ok: true, problemes: +String(q.valeurs && q.valeurs.montant).replace(',', '.') > 1000 ? [{ champ: 'montant', propose: 124.946, texte: 'Montant 124946 DT impossible. Voulais-tu dire 124,946 ?' }] : [], doublon: null },
@@ -56,14 +57,19 @@ test('connexion, accueil, plein lu par l\'IA, envoi, historique, sur téléphone
   });
   try {
     await p.goto(`http://localhost:${srv.address().port}/`);
-    await p.fill('#mail', 'Nidhal@ejem.tn');
-    for (const k of '0000') await p.click(`[data-k="${k}"]`);
-    await p.click('[data-k="OK"]');
+    await p.waitForSelector('[data-v="v1"]');
+    assert.equal(await p.locator('#mail').count(), 0, 'plus d\'e-mail à taper');
+    assert.equal(await p.locator('[data-v="v2"] img').count(), 1);
+    await p.screenshot({ path: path.join(__dirname, 'page-visages.png') });
+    await p.click('[data-v="v1"]');
+    await p.click('[data-k="0"]'); await p.click('[data-k="OK"]'); await p.waitForSelector('text=Il faut 8 chiffres');
+    await p.screenshot({ path: path.join(__dirname, 'page-code.png') });
+    for (const k of '0000000') await p.click(`[data-k="${k}"]`);
     await p.waitForSelector('text=4 essais restants');
-    for (const k of '1234') await p.click(`[data-k="${k}"]`);
-    await p.click('[data-k="OK"]');
+    for (const k of '01234567') await p.click(`[data-k="${k}"]`);
     await p.waitForSelector('text=Bonjour Nidhal');
-    assert.equal(appels[1].email, 'nidhal@ejem.tn');
+    assert.deepEqual(appels.filter((a) => a.action === 'connexion_visage').map((a) => a.id), ['v1', 'v1']);
+    assert.equal(await p.evaluate(() => localStorage.getItem('mail')), 'nidhal@ejem.tn');
     assert.ok(await p.isVisible('text=Iveco Daily 35C15 · 4212 TU 240 · 3 ans'));
     assert.ok(await p.isVisible('text=Vidange dans 800 km'));
     assert.ok(await p.isVisible('text=1 226,016'));
@@ -137,8 +143,7 @@ test('connexion, accueil, plein lu par l\'IA, envoi, historique, sur téléphone
     await p.screenshot({ path: path.join(__dirname, 'page-documents.png') });
 
     await p.click('#out');
-    await p.waitForSelector('#mail');
-    assert.equal(await p.inputValue('#mail'), 'nidhal@ejem.tn', 'e-mail retenu sur le téléphone');
+    await p.waitForSelector('[data-v="v1"]');
     assert.deepEqual(erreurs, []);
   } finally { await b.close(); srv.close(); }
 });

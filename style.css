@@ -30,7 +30,12 @@ button,input,select{font:inherit;color:inherit}
 .chart div span{display:block;background:var(--sec);border-radius:4px 4px 0 0;margin:0 auto 2px;width:70%}
 .chart .obj{position:absolute;left:0;right:0;border-top:2px dashed var(--bad)}
 .login{display:flex;flex-direction:column;align-items:center;padding:36px 20px;gap:14px}
-.login img{width:96px;height:96px;border-radius:50%;background:#fff}
+.login .marque{display:flex;align-items:center;gap:12px;font-size:20px}.login .marque img{width:54px;height:54px;border-radius:50%;background:#fff}.login h1{font-size:20px;margin:6px 0 0}
+.vis{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;width:100%}
+.vis button{width:calc((100% - 20px)/3);min-width:0;display:flex;flex-direction:column;align-items:center;gap:5px;padding:14px 4px;border:1px solid var(--line);border-radius:16px;background:var(--card);cursor:pointer;overflow-wrap:anywhere}
+.vis b{font-size:15px}.vis small{color:var(--mut);font-size:13px;line-height:1.25}
+.vis img,.vis .ini{width:72px;height:72px}.un img,.un .ini{width:88px;height:88px}.vis img,.un img{border-radius:50%;object-fit:cover;background:#fff}
+.ini{border-radius:50%;display:grid;place-items:center;background:light-dark(#e9dfe7,#46343f);color:var(--pri2);font-size:30px;font-weight:700}
 .in{width:100%;font-size:16px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
 .dots{display:flex;gap:12px}.dots span{width:14px;height:14px;border-radius:50%;border:2px solid var(--pri2)}.dots span.f{background:var(--pri2)}
 .pad{display:grid;grid-template-columns:repeat(3,72px);gap:12px}

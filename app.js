@@ -29,32 +29,59 @@
     try { return await f(); } finally { w.remove(); }
   }
 
-  /* ---------- Connexion ---------- */
+  /* ---------- Connexion : on touche son visage, puis on tape son code (CIN). Pas d'e-mail ni de lien d'activation. ---------- */
+  let gens = null, qui = null, visagesLe = 0, connexionEnCours = false;
+  try { gens = JSON.parse(stock.get('visages') || 'null'); } catch { }
+  const tete = (g) => g.photo ? `<img src="${esc(g.photo)}" alt="">` : `<span class="ini">${esc(g.nom.charAt(0))}</span>`;
   function login() {
-    A.innerHTML = `<div class="login"><img src="logo.png" alt="EJEM"><b style="font-size:18px">EJEM Carburant</b>
-      <input class="in" id="mail" type="email" autocomplete="username" placeholder="Ton e-mail" value="${esc(mail)}">
-      <span class="mut">Puis ton code PIN</span>
-      <div class="dots">${[0, 1, 2, 3, 4, 5].slice(0, Math.max(4, pin.length)).map((i) => `<span class="${i < pin.length ? 'f' : ''}"></span>`).join('')}</div>
-      <div class="err">${esc(err)}</div>
+    const g = (gens || []).find((x) => x.id === qui), marque = '<div class="marque"><img src="logo.png" alt="EJEM"><b>EJEM Carburant</b></div>';
+    if (!g) {
+      qui = null; pin = '';
+      A.innerHTML = `<div class="login">${marque}<h1>Touche ton visage</h1>
+        ${gens && gens.length ? `<div class="vis">${gens.map((x) => `<button data-v="${esc(x.id)}">${tete(x)}<b>${esc(x.nom)}</b><small>${esc(x.vehicule)}</small></button>`).join('')}</div>`
+          : `<p class="mut">${gens ? 'Personne pour le moment.' : err ? '' : 'Chargement des visages…'}</p>`}
+        <div class="err" role="alert">${esc(err)}</div>${err && !gens ? '<button class="btn sec" id="re">Réessayer</button>' : ''}
+        <span class="mut">Un problème pour entrer ? Appelle le bureau.</span></div>`;
+      A.querySelectorAll('[data-v]').forEach((b) => b.onclick = () => { qui = b.dataset.v; pin = ''; err = ''; login(); window.scrollTo(0, 0); });
+      if (document.getElementById('re')) document.getElementById('re').onclick = () => { err = ''; visagesLe = 0; login(); };
+      majVisages();
+      return;
+    }
+    const n = g.cin ? 8 : Math.max(4, pin.length);
+    A.innerHTML = `<div class="login">${marque}<div class="un">${tete(g)}</div><b style="text-align:center">${esc(g.nom)}, tape ${g.cin ? 'ton numéro de carte d\'identité' : 'ton code'}</b>
+      <div class="dots" role="img" aria-label="${pin.length} chiffres tapés">${Array.from({ length: n }, (_, i) => `<span class="${i < pin.length ? 'f' : ''}"></span>`).join('')}</div>
+      <div class="err" role="alert">${esc(err)}</div>
       <div class="pad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', 'OK'].map((k) => `<button data-k="${k}" class="${k === 'OK' ? 'go' : ''}" aria-label="${k === '⌫' ? 'Effacer' : k === 'OK' ? 'Entrer' : k}">${k}</button>`).join('')}</div>
-      <span class="mut" style="text-align:center">PIN oublié ? Demande-le à l'administrateur.</span></div>`;
-    const m = document.getElementById('mail');
-    m.oninput = () => { mail = m.value.trim().toLowerCase(); };
+      <button class="btn sec" id="ret">‹ Retour aux visages</button></div>`;
     A.querySelectorAll('[data-k]').forEach((b) => b.onclick = () => touche(b.dataset.k));
+    document.getElementById('ret').onclick = () => { qui = null; err = ''; login(); };
+  }
+  /** Visages gardés sur le téléphone (affichage immédiat), relus au plus toutes les 10 minutes. */
+  async function majVisages() {
+    if (Date.now() - visagesLe < 600000) return;
+    visagesLe = Date.now();
+    try { gens = (await api('visages')).gens; stock.set('visages', JSON.stringify(gens)); }
+    catch (e) { visagesLe = 0; if (gens) return; err = e.horsLigne ? 'Pas de réseau' : e.message; visagesLe = Date.now(); }
+    // Le chauffeur a pu toucher son visage ou se connecter pendant la lecture : on ne redessine que l'écran des visages.
+    if (!jeton && !qui) login();
   }
   async function touche(k) {
+    if (connexionEnCours) return;
+    const g = gens.find((x) => x.id === qui), max = 8;
     err = '';
     if (k === '⌫') pin = pin.slice(0, -1);
-    else if (k !== 'OK' && pin.length < 6) pin += k;
-    if (k === 'OK') {
-      if (!mail) err = 'Entre d\'abord ton e-mail';
-      else if (pin.length < 4) err = 'Le PIN fait au moins 4 chiffres';
+    else if (k !== 'OK' && pin.length < max) pin += k;
+    if (k === 'OK' || (g.cin && k !== '⌫' && pin.length === 8)) {
+      if (g.cin && pin.length < 8) err = 'Il faut 8 chiffres';
+      else if (pin.length < 4) err = 'Le code fait au moins 4 chiffres';
       else {
+        connexionEnCours = true;
         try {
-          data = await attendre('Connexion…', () => api('connexion', { email: mail, pin }));
-          jeton = data.jeton; stock.set('jeton', jeton); stock.set('mail', mail); pin = '';
+          data = await attendre('Connexion…', () => api('connexion_visage', { id: qui, pin }));
+          jeton = data.jeton; mail = data.mail; stock.set('jeton', jeton); stock.set('mail', mail); pin = ''; qui = null;
           return accueil();
-        } catch (e) { err = e.message; }
+        } catch (e) { err = e.message; visagesLe = 0; }
+        finally { connexionEnCours = false; }
         pin = '';
       }
     }

@@ -32,7 +32,7 @@ test('galerie + envoi sans réseau', async () => {
   await p.route(API, async (r) => {
     const q = JSON.parse(r.request().postData()); appels.push(q);
     const rep = {
-      connexion: { ok: true, jeton: 'J1', ...ACCUEIL }, accueil: { ok: true, ...ACCUEIL },
+      visages: { ok: true, gens: [{ id: 'v1', nom: 'Nidhal', vehicule: 'Iveco', cin: false, photo: null }] }, connexion_visage: { ok: true, jeton: 'J1', mail: 'nidhal@ejem.tn', ...ACCUEIL }, accueil: { ok: true, ...ACCUEIL },
       lire: { ok: true, lu: { date: '2026-12-04', heure: '14h32', station: 'Total Radès', litres: 61.2, prix: 2.205, montant: 134.946, solde: 1091.07, compteur: 116581 } },
       controler: { ok: true, problemes: [], doublon: null },
       enregistrer: refus ? { ok: false, erreur: refus } : { ok: true, statut: 'Validé', alertes: [] }
@@ -41,7 +41,7 @@ test('galerie + envoi sans réseau', async () => {
   });
   try {
     await p.goto(`http://localhost:${srv.address().port}/`);
-    await p.fill('#mail', 'nidhal@ejem.tn');
+    await p.click('[data-v="v1"]');
     for (const k of '1234') await p.click(`[data-k="${k}"]`);
     await p.click('[data-k="OK"]');
     await p.waitForSelector('text=Bonjour Nidhal');
