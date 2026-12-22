@@ -40,7 +40,7 @@ function adminDonnees() {
   var chauffeurs = lire_onglet_('Chauffeurs').map(function (c) {
     var bloque = c.bloque_jusqua && new Date(c.bloque_jusqua) > new Date();
     return { email: c.email, prenom: c.prenom, nom: c.nom, tel: c.tel, vehicule_id: String(c.vehicule_id), statut: c.statut, bloque: !!bloque,
-      echecs: +c.echecs || 0, permis_cat: c.permis_cat, permis_exp: fmt_(c.permis_exp), remarque: c.remarque, pin: !!c.pin_hash, code: c.pin ? String(c.pin) : '', cin: !!c.pin_hash && !c.pin, push: !!c.push_id, photo: photoOuRien_(c.photo_id) };
+      echecs: +c.echecs || 0, permis_cat: c.permis_cat, permis_exp: fmt_(c.permis_exp), remarque: c.remarque, pin: !!c.pin_hash, code: c.pin ? String(c.pin) : '', cin: c.code_source === 'CIN', push: !!c.push_id, photo: photoOuRien_(c.photo_id) };
   });
   var pleins = lire_onglet_('Pleins').map(function (r) {
     r.date = fmt_(r.date); r.mois = fmt_(r.mois).slice(0, 7);
@@ -223,7 +223,7 @@ function adminPhotoChauffeur(email, base64) {
   var qui = admin_(); email = norm_(email);
   if (!trouver_('Chauffeurs', 'email', email)) throw new Error('Chauffeur introuvable');
   var f = DriveApp.getFolderById(params_().dossier_photos).createFile(Utilities.newBlob(Utilities.base64Decode(base64), 'image/jpeg', 'chauffeur_' + aujourdhui_() + '.jpg'));
-  majLigne_('Chauffeurs', 'email', email, { photo_id: f.getId() });
+  majLigne_('Chauffeurs', 'email', email, { photo_id: f.getId(), photo_source: 'admin' });
   journal_(qui, 'photo chauffeur', email);
 }
 function adminDebloquer(email) { var qui = admin_(); majLigne_('Chauffeurs', 'email', norm_(email), { echecs: 0, bloque_jusqua: '' }); journal_(qui, 'débloqué', email); }
@@ -232,9 +232,13 @@ function adminDebloquer(email) { var qui = admin_(); majLigne_('Chauffeurs', 'em
 function adminStatutChauffeur(email, retirer) {
   var qui = admin_();
   email = norm_(email);
-  majLigne_('Chauffeurs', 'email', email, { statut: retirer ? 'Retiré' : 'Actif' });
-  if (retirer) lire_onglet_('Vehicules').forEach(function (v) { if (v.chauffeur_email === email) majLigne_('Vehicules', 'id', String(v.id), { chauffeur_email: '' }); });
+  if (retirer) retirerChauffeur_(email); else majLigne_('Chauffeurs', 'email', email, { statut: 'Actif' });
   journal_(qui, retirer ? 'chauffeur retiré' : 'chauffeur réactivé', email);
+}
+
+function retirerChauffeur_(email) {
+  majLigne_('Chauffeurs', 'email', email, { statut: 'Retiré' });
+  lire_onglet_('Vehicules').forEach(function (v) { if (v.chauffeur_email === email) majLigne_('Vehicules', 'id', String(v.id), { chauffeur_email: '' }); });
 }
 
 /* ---------- Pleins à vérifier ---------- */

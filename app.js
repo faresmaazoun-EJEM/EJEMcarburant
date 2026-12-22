@@ -67,7 +67,7 @@
   }
   async function touche(k) {
     if (connexionEnCours) return;
-    const g = gens.find((x) => x.id === qui), max = g.cin ? 8 : 6;
+    const g = gens.find((x) => x.id === qui), max = 8;
     err = '';
     if (k === '⌫') pin = pin.slice(0, -1);
     else if (k !== 'OK' && pin.length < max) pin += k;

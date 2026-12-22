@@ -12,7 +12,7 @@ var ONGLETS = {
     'vid_intervalle', 'vid_compteur', 'vid_date', 'huile', 'doc_visite', 'doc_assurance', 'assureur', 'doc_vignette',
     'photo_id', 'odoo_id', 'statut', 'retrait_motif', 'vid_prochaine', 'vid_facture'],
   Chauffeurs: ['email', 'prenom', 'nom', 'tel', 'vehicule_id', 'pin_hash', 'sel', 'statut', 'echecs', 'bloque_jusqua',
-    'permis_cat', 'permis_exp', 'remarque', 'pin', 'push_id', 'push_le', 'notifs_vu', 'photo_id'],
+    'permis_cat', 'permis_exp', 'remarque', 'pin', 'push_id', 'push_le', 'notifs_vu', 'photo_id', 'photo_source', 'employe_id', 'code_source'],
   Pleins: ['id', 'envoye_le', 'date', 'mois', 'vehicule_id', 'chauffeur_email', 'type', 'station', 'litres', 'prix',
     'montant', 'carte', 'compteur', 'solde_lu', 'ia', 'corrige', 'statut', 'alertes', 'photo_ticket', 'photo_compteur',
     'motif', 'envoye_odoo', 'effets', 'historique', 'heure', 'source', 'empreintes'],
@@ -87,7 +87,7 @@ function estCin_(pin) { return /^\d{8}$/.test(String(pin)); }
 function definirPin(email, pin) {
   if (!/^\d{4,6}$/.test(String(pin)) && !estCin_(pin)) throw new Error('Le code doit faire 8 chiffres (CIN) ou 4 à 6 chiffres');
   var sel = Utilities.getUuid();
-  majLigne_('Chauffeurs', 'email', norm_(email), { pin_hash: hash_(sel, pin), sel: sel, pin: estCin_(pin) ? '' : String(pin), echecs: 0, bloque_jusqua: '' });
+  majLigne_('Chauffeurs', 'email', norm_(email), { pin_hash: hash_(sel, pin), sel: sel, pin: estCin_(pin) ? '' : String(pin), code_source: estCin_(pin) ? 'CIN' : 'perso', echecs: 0, bloque_jusqua: '' });
   // Nouveau PIN : les téléphones déjà connectés (perdu, prêté) sont déconnectés.
   fermerSessions_(norm_(email));
 }
@@ -128,7 +128,7 @@ function visages_() {
   l.forEach(function (c) { nb[c.prenom] = (nb[c.prenom] || 0) + 1; });
   return { gens: l.map(function (c) {
     var photo = null; try { photo = photo_(c.photo_id); } catch (e) { /* photo effacée de Drive : l'appli montre l'initiale */ }
-    return { id: idVisage_(c), nom: c.prenom + (nb[c.prenom] > 1 && c.nom ? ' ' + String(c.nom).charAt(0) + '.' : ''), vehicule: vehicules[String(c.vehicule_id)].nom, cin: !c.pin, photo: photo };
+    return { id: idVisage_(c), nom: c.prenom + (nb[c.prenom] > 1 && c.nom ? ' ' + String(c.nom).charAt(0) + '.' : ''), vehicule: vehicules[String(c.vehicule_id)].nom, cin: c.code_source === 'CIN', photo: photo };
   }).sort(function (a, b) { return a.nom.localeCompare(b.nom); }) };
 }
 
@@ -160,7 +160,7 @@ function verifierCode_(c, code, refus) {
     throw new Error(echecs >= 5 ? 'Trop d\'essais : compte bloqué 15 minutes' : refus + ' (' + (5 - echecs) + (echecs < 4 ? ' essais restants)' : ' essai restant)'));
   }
   // Code personnalisé juste : on le garde pour l'admin. Un numéro de CIN n'est jamais écrit en clair.
-  majLigne_('Chauffeurs', 'email', email, { echecs: 0, bloque_jusqua: '', pin: estCin_(code) ? '' : String(code) });
+  majLigne_('Chauffeurs', 'email', email, { echecs: 0, bloque_jusqua: '', pin: c.code_source === 'CIN' ? '' : String(code) });
   var jeton = Utilities.getUuid();
   ajouter_('Sessions', { jeton: jeton, email: email, expire: new Date(maintenant.getTime() + 30 * 86400000).toISOString() });
   var r = accueil_({ jeton: jeton });
@@ -689,6 +689,7 @@ function texteSources_(src) {
 /** Déclencheur quotidien (7 h) : vidanges et documents qui arrivent à échéance, un seul e-mail par seuil. */
 function alertesQuotidiennes() {
   nettoyerSessions_();
+  try { repriseQuotidienne_(); } catch (e) { journal_('auto', 'reprise Odoo en échec', String(e.message || e)); }
   try { rappelsProblemes_(); } catch (e) { journal_('auto', 'rappels problèmes en échec', String(e.message || e)); }
   try { clotureAuto_(); } catch (e) { journal_('auto', 'clôture en échec', String(e.message || e)); }
   var auj = aujourdhui_(), props = PropertiesService.getScriptProperties(), msgs = [], perso = {};
@@ -808,7 +809,8 @@ function photo_(id) {
   if (!id) return null;
   var cache = CacheService.getScriptCache(), k = 'photo:' + id, c = cache.get(k);
   if (c) return c;
-  var b = 'data:image/jpeg;base64,' + Utilities.base64Encode(DriveApp.getFileById(id).getBlob().getBytes());
+  var b = Utilities.base64Encode(DriveApp.getFileById(id).getBlob().getBytes());
+  b = 'data:image/' + (b.indexOf('iVBOR') === 0 ? 'png' : 'jpeg') + ';base64,' + b;
   if (b.length < 90000) cache.put(k, b, 21600);
   return b;
 }

@@ -33,7 +33,7 @@ function google(aujourdhui, extra) {
     createFile: (b) => { const fid = 'F' + Object.keys(fichiers).length; fichiers[fid] = b; return { getId: () => fid, getBlob: () => b, getUrl: () => 'https://drive/' + fid }; } });
   const ctx = {
     console, JSON, Math, Date, String, Number, Object, Array, parseFloat, isNaN, Error,
-    SpreadsheetApp: { create: () => ss, openById: () => ss },
+    SpreadsheetApp: { create: () => ss, openById: (id) => id === 'STOCK' ? { getSheetByName: () => ({ getDataRange: () => ({ getValues: () => ctx.stock.map((l) => l.slice()) }) }) } : ss },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
     DriveApp: { createFolder: () => dossier('D'), getFolderById: () => dossier('D'), getFileById: (id) => ({ getBlob: () => fichiers[id] }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
@@ -54,7 +54,7 @@ function google(aujourdhui, extra) {
   };
   ctx.UrlFetchApp.fetchAll = (l) => l.map((r) => ctx.UrlFetchApp.fetch(r.url, r));
   vm.createContext(ctx);
-  ['Logique.gs', 'Code.gs', 'Admin.gs', 'Push.gs'].concat(extra || []).forEach((f) => vm.runInContext(fs.readFileSync(f.includes('/') ? f : __dirname + '/../apps-script/' + f, 'utf8'), ctx));
+  ['Logique.gs', 'Code.gs', 'Admin.gs', 'Push.gs', 'Personnel.gs'].concat(extra || []).forEach((f) => vm.runInContext(fs.readFileSync(f.includes('/') ? f : __dirname + '/../apps-script/' + f, 'utf8'), ctx));
   vm.runInContext(`aujourdhui_ = function () { return '${aujourdhui}'; }`, ctx);
   ctx.appel = (q) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(q) } }).t);
   ctx.mails = mails; ctx.feuilles = feuilles; ctx.props = props;
