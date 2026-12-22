@@ -69,7 +69,7 @@ L'admin vérifie elle-même le compte : même par l'URL publique des chauffeurs,
 3. Après 1 à 2 minutes, la page est en ligne : https://faresmaazoun-ejem.github.io/EJEMcarburant/
 
 ## 8/8 · Donner l'appli aux chauffeurs (5 min)
-1. Propriétés du script : `STOCK_SHEET_ID` (identifiant de la feuille « EJEM Inventaire – données ») et `STOCK_TEL` (les 32 caractères après `#tel=` du lien d'activation d'EJEM Stock). Puis admin › Chauffeurs › « Reprendre d'Odoo » : les CIN (empreintes) et les photos arrivent. Envoie ensuite le lien de la page.
+1. Propriétés du script : `STOCK_SHEET_ID` (identifiant de la feuille « EJEM Inventaire – données ») et `STOCK_TEL` (le lien d'activation d'EJEM Stock, entier : admin Stock › Magasin Lac › Zones et accès › Copier). Puis admin › Chauffeurs › « Reprendre d'Odoo » : les CIN (empreintes) et les photos arrivent. Envoie ensuite le lien de la page.
 2. Sur son téléphone : ouvrir le lien dans Chrome › menu ⋮ › **Ajouter à l'écran d'accueil** (iPhone : Safari › Partager › **Sur l'écran d'accueil**).
 3. Il touche son visage puis tape son numéro de CIN ; le téléphone reste connecté 30 jours. Les prénoms et les photos sont visibles par toute personne qui a l'adresse (choix de Fares).
 

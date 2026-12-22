@@ -25,6 +25,7 @@ function stockEquipe_() {
 function stockPhotos_() {
   var cle = PropertiesService.getScriptProperties().getProperty('STOCK_TEL');
   if (!cle) throw new Error('clé STOCK_TEL absente');
+  cle = cle.split('tel=').pop().trim(); // le lien d'activation entier est accepté
   var r = JSON.parse(UrlFetchApp.fetch(STOCK_RELAIS, { method: 'post', contentType: 'text/plain', payload: JSON.stringify({ action: 'visages', tel: cle }), muteHttpExceptions: true }).getContentText());
   if (!r.gens) throw new Error(r.erreur || 'réponse illisible');
   var o = {}; r.gens.forEach(function (g) { if (g.photo) o[g.id] = String(g.photo); });

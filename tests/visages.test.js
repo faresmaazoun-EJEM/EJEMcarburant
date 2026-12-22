@@ -58,7 +58,7 @@ test('reprise d\'Odoo par EJEM Stock : CIN, photo, code personnalisé gardé, d�
   [['nidhal', 'Nidhal', 'Zouaoui', '3'], ['reception', 'Mohamed', 'Ben Hadj Mbarek', '4'], ['x', 'Inconnu', 'Du Bureau', '3']].forEach(([e, prenom, nom, v]) => g.ajouter_('Chauffeurs', { email: e + '@ejem.tn', prenom, nom, vehicule_id: v, statut: 'Actif' }));
   assert.throws(() => g.adminReprendreOdoo(), /pas encore réglée/);
   g.alertesQuotidiennes(); assert.equal(g.lire_onglet_('Journal').some((j) => /reprise/.test(j.action)), false, 'non réglé : silencieux le matin');
-  g.props.STOCK_SHEET_ID = 'STOCK'; g.props.STOCK_TEL = 'cle';
+  g.props.STOCK_SHEET_ID = 'STOCK'; g.props.STOCK_TEL = 'https://exemple.tn/stock/#tel=cle ';
   g.stock = [T, ['M22', '22', 'Nidhal ZOUAOUI', 's1', h('s1', '01112223'), 'CIN', 'oui', ''], ['M5', '5', 'Mohamed Bel Hadj Mbarek', 's2', h('s2', '04445556'), 'CIN', 'oui', '']];
   const png = 'iVBORw0KGgoAAAANSUhEUg==', vus = [];
   g.reseau = (u, o) => { vus.push([u, JSON.parse(o.payload)]); return { getContentText: () => JSON.stringify({ ok: true, gens: [{ id: 'M22', nom: 'Nidhal', photo: png }, { id: 'M5', nom: 'Mohamed', photo: '' }] }) }; };
