@@ -53,7 +53,7 @@ test('correction manuelle incohérente : à vérifier, et e-mail marqué', () =>
 
 test('mauvais PIN : 5 essais puis blocage 15 minutes', () => {
   const g = google('2026-12-05'); preparer(g);
-  for (let i = 0; i < 4; i++) assert.match(g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '0000' }).erreur, /essais restants/);
+  for (let i = 0; i < 4; i++) assert.match(g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '0000' }).erreur, /essais? restants?/);
   assert.match(g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '0000' }).erreur, /bloqué/);
   assert.match(g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '1234' }).erreur, /15 minutes/);
 });

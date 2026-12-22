@@ -9,8 +9,8 @@
  * VERSION_APPLI et VERSION_NOTES sont mis à jour : l'admin relit le texte et l'annonce à tous (rien ne part tout seul).
  */
 
-var VERSION_APPLI = '4.10';
-var VERSION_NOTES = 'Nouvelle page Notifications dans le menu du bas : elle garde les messages du bureau, les nouvelles versions et tes rappels. Une pastille rouge te montre ce que tu n\'as pas encore lu.';
+var VERSION_APPLI = '4.11';
+var VERSION_NOTES = 'Connexion plus simple : touche ton visage, puis tape ton numéro de carte d\'identité, comme dans EJEM Stock. Plus d\'e-mail à taper.';
 var PUSH_MAX = 200, VERSION_MAX = 300, NOTIFS_JOURS = 90;
 var PUSH_API = 'https://api.onesignal.com/notifications';
 var PUSH_APPLI = 'https://faresmaazoun-ejem.github.io/EJEMcarburant/';

@@ -191,6 +191,6 @@ test('e-mail pour chaque action : plein avec 2 photos et chiffres IA, PIN faux e
   g.mails.length = 0;
   for (let i = 0; i < 5; i++) g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '9999' });
   assert.equal(g.mails.length, 5);
-  assert.match(g.mails[0].subject, /Code PIN faux/); assert.equal(g.mails[0].cc, '');
+  assert.match(g.mails[0].subject, /Code faux/); assert.equal(g.mails[0].cc, '');
   assert.match(g.mails[4].subject, /Compte bloqué/);
 });

@@ -109,7 +109,7 @@ test('page chauffeur : signaler, compte à rebours, réparation avec facture, an
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
   try {
     await p.goto(`http://localhost:${srv.address().port}/`);
-    await p.fill('#mail', 'moheddine@ejem.tn');
+    await p.click('[data-v]:has-text("Moheddine")');
     for (const k of '1234') await p.click(`[data-k="${k}"]`);
     await p.click('[data-k="OK"]');
     await p.click('#sig');

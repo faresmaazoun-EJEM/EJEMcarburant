@@ -1,7 +1,7 @@
 /**
  * EJEM Carburant – serveur (Google Apps Script, compte contact@ejem.tn).
  * Déploiement « Application Web » : exécuter en tant que moi, accès « Tout le monde ».
- * La page chauffeur (GitHub Pages) appelle doPost avec du JSON ; chaque appel est protégé par e-mail + PIN puis jeton.
+ * La page chauffeur (GitHub Pages) appelle doPost avec du JSON ; chaque appel est protégé par visage touché + code, puis jeton.
  * Les clés d'IA sont dans Paramètres du projet › Propriétés du script (GEMINI_KEY, MISTRAL_KEY), jamais dans le code.
  */
 
@@ -12,7 +12,7 @@ var ONGLETS = {
     'vid_intervalle', 'vid_compteur', 'vid_date', 'huile', 'doc_visite', 'doc_assurance', 'assureur', 'doc_vignette',
     'photo_id', 'odoo_id', 'statut', 'retrait_motif', 'vid_prochaine', 'vid_facture'],
   Chauffeurs: ['email', 'prenom', 'nom', 'tel', 'vehicule_id', 'pin_hash', 'sel', 'statut', 'echecs', 'bloque_jusqua',
-    'permis_cat', 'permis_exp', 'remarque', 'pin', 'push_id', 'push_le', 'notifs_vu'],
+    'permis_cat', 'permis_exp', 'remarque', 'pin', 'push_id', 'push_le', 'notifs_vu', 'photo_id'],
   Pleins: ['id', 'envoye_le', 'date', 'mois', 'vehicule_id', 'chauffeur_email', 'type', 'station', 'litres', 'prix',
     'montant', 'carte', 'compteur', 'solde_lu', 'ia', 'corrige', 'statut', 'alertes', 'photo_ticket', 'photo_compteur',
     'motif', 'envoye_odoo', 'effets', 'historique', 'heure', 'source', 'empreintes'],
@@ -82,10 +82,12 @@ function installer() {
 }
 
 /** Fixe ou change le PIN d'un chauffeur. Le hash sert à la connexion ; le PIN est aussi gardé pour l'admin (demande de Fares : le registre est privé). */
+/** Code du chauffeur : son numéro de CIN (8 chiffres, jamais gardé en clair) ou un code personnalisé de 4 à 6 chiffres (visible dans l'admin). */
+function estCin_(pin) { return /^\d{8}$/.test(String(pin)); }
 function definirPin(email, pin) {
-  if (!/^\d{4,6}$/.test(String(pin))) throw new Error('Le PIN doit faire 4 à 6 chiffres');
+  if (!/^\d{4,6}$/.test(String(pin)) && !estCin_(pin)) throw new Error('Le code doit faire 8 chiffres (CIN) ou 4 à 6 chiffres');
   var sel = Utilities.getUuid();
-  majLigne_('Chauffeurs', 'email', norm_(email), { pin_hash: hash_(sel, pin), sel: sel, pin: String(pin), echecs: 0, bloque_jusqua: '' });
+  majLigne_('Chauffeurs', 'email', norm_(email), { pin_hash: hash_(sel, pin), sel: sel, pin: estCin_(pin) ? '' : String(pin), echecs: 0, bloque_jusqua: '' });
   // Nouveau PIN : les téléphones déjà connectés (perdu, prêté) sont déconnectés.
   fermerSessions_(norm_(email));
 }
@@ -96,7 +98,7 @@ function doPost(e) {
   var r;
   try {
     var q = JSON.parse(e.postData.contents);
-    var actions = { connexion: connexion_, accueil: accueil_, lire: lire_, controler: controler_, enregistrer: enregistrer_, modifier: modifier_,
+    var actions = { visages: visages_, connexion_visage: connexionVisage_, connexion: connexion_, accueil: accueil_, lire: lire_, controler: controler_, enregistrer: enregistrer_, modifier: modifier_,
       annuler: annuler_, historique: historique_, documents: documents_, lireDocument: lireDocument_, envoyerDocument: envoyerDocument_,
       problemes: problemes_, signaler: signaler_, reparer: reparer_, annulerProbleme: annulerProbleme_, push: push_, notifs: notifs_ };
     if (!actions[q.action]) throw new Error('Action inconnue');
@@ -113,25 +115,56 @@ function doGet() { return pageAdmin_(); }
 
 /* ---------- Connexion ---------- */
 
+/** Identifiant d'un visage : il ne révèle pas l'e-mail du chauffeur (la liste est lisible sans connexion). */
+function idVisage_(c) { return hash_(PropertiesService.getScriptProperties().getProperty('SHEET_ID'), 'visage:' + c.email).replace(/[^A-Za-z0-9]/g, '').slice(0, 16); }
+
+/**
+ * Écran d'ouverture : prénom, véhicule et photo des chauffeurs actifs qui ont un code et un véhicule.
+ * Sans connexion et sans lien d'activation (choix de Fares, 22/12/2026) : ne rien ajouter d'autre ici (ni e-mail, ni nom, ni téléphone).
+ */
+function visages_() {
+  var vehicules = {}; lire_onglet_('Vehicules').forEach(function (v) { if (v.statut !== 'Retiré') vehicules[String(v.id)] = v; });
+  var l = lire_onglet_('Chauffeurs').filter(function (c) { return c.statut === 'Actif' && c.pin_hash && vehicules[String(c.vehicule_id)]; }), nb = {};
+  l.forEach(function (c) { nb[c.prenom] = (nb[c.prenom] || 0) + 1; });
+  return { gens: l.map(function (c) {
+    var photo = null; try { photo = photo_(c.photo_id); } catch (e) { /* photo effacée de Drive : l'appli montre l'initiale */ }
+    return { id: idVisage_(c), nom: c.prenom + (nb[c.prenom] > 1 && c.nom ? ' ' + String(c.nom).charAt(0) + '.' : ''), vehicule: vehicules[String(c.vehicule_id)].nom, cin: !c.pin, photo: photo };
+  }).sort(function (a, b) { return a.nom.localeCompare(b.nom); }) };
+}
+
+/** Visage touché + code. */
+function connexionVisage_(q) {
+  var c = lire_onglet_('Chauffeurs').filter(function (x) { return x.statut === 'Actif' && x.pin_hash && idVisage_(x) === String(q.id || ''); })[0];
+  if (!c) throw new Error('Chauffeur introuvable : appelle le bureau');
+  return verifierCode_(c, q.pin, 'Code incorrect');
+}
+
+/** Ancienne connexion par e-mail : gardée pour un téléphone qui a encore la page d'avant la v4.11. */
 function connexion_(q) {
-  var email = norm_(q.email), c = trouver_('Chauffeurs', 'email', email);
+  var c = trouver_('Chauffeurs', 'email', norm_(q.email));
   if (!c || c.statut !== 'Actif') throw new Error('E-mail ou code incorrect');
+  return verifierCode_(c, q.pin, 'E-mail ou code incorrect');
+}
+
+/** Contrôle le code (5 erreurs = 15 minutes de blocage pour ce chauffeur) puis ouvre une session de 30 jours. */
+function verifierCode_(c, code, refus) {
+  var email = c.email;
   var maintenant = new Date();
   if (c.bloque_jusqua && new Date(c.bloque_jusqua) > maintenant) throw new Error('Trop d\'essais : réessaie dans 15 minutes ou appelle l\'administrateur');
-  if (hash_(c.sel, String(q.pin)) !== c.pin_hash) {
+  if (hash_(c.sel, String(code)) !== c.pin_hash) {
     var echecs = (+c.echecs || 0) + 1;
     majLigne_('Chauffeurs', 'email', email, echecs >= 5
       ? { echecs: 0, bloque_jusqua: new Date(maintenant.getTime() + 15 * 60000).toISOString() } : { echecs: echecs });
-    mailAction_(c, null, echecs >= 5 ? 'Compte bloqué 15 minutes' : 'Code PIN faux', [['Essai', echecs + ' sur 5'],
+    mailAction_(c, null, echecs >= 5 ? 'Compte bloqué 15 minutes' : 'Code faux', [['Essai', echecs + ' sur 5'],
       ['Résultat', echecs >= 5 ? 'Compte bloqué jusqu\'à ' + Utilities.formatDate(new Date(maintenant.getTime() + 15 * 60000), TZ, 'HH:mm') : (5 - echecs) + ' essai(s) restant(s)']], [], false);
-    throw new Error(echecs >= 5 ? 'Trop d\'essais : compte bloqué 15 minutes' : 'E-mail ou code incorrect (' + (5 - echecs) + ' essais restants)');
+    throw new Error(echecs >= 5 ? 'Trop d\'essais : compte bloqué 15 minutes' : refus + ' (' + (5 - echecs) + (echecs < 4 ? ' essais restants)' : ' essai restant)'));
   }
-  // PIN juste : on le garde pour l'admin (rattrape les PIN donnés avant que l'admin les affiche).
-  majLigne_('Chauffeurs', 'email', email, { echecs: 0, bloque_jusqua: '', pin: String(q.pin) });
+  // Code personnalisé juste : on le garde pour l'admin. Un numéro de CIN n'est jamais écrit en clair.
+  majLigne_('Chauffeurs', 'email', email, { echecs: 0, bloque_jusqua: '', pin: estCin_(code) ? '' : String(code) });
   var jeton = Utilities.getUuid();
   ajouter_('Sessions', { jeton: jeton, email: email, expire: new Date(maintenant.getTime() + 30 * 86400000).toISOString() });
   var r = accueil_({ jeton: jeton });
-  r.jeton = jeton;
+  r.jeton = jeton; r.mail = email; // l'e-mail range sur le téléphone les pleins en attente d'envoi de ce chauffeur
   return r;
 }
 
