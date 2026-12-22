@@ -366,13 +366,27 @@ function demandeRecharge_(lignes) {
 }
 
 /**
- * Clôture automatique, appelée chaque jour par alertesQuotidiennes : le 2 du mois (le verrouillage par la date reste le filet),
- * le mois précédent est verrouillé et la demande de recharge préremplie part par e-mail, avec la liste des pleins encore à vérifier.
+ * Clôture automatique, appelée chaque jour par alertesQuotidiennes : le 2 du mois, la demande de recharge préremplie part par e-mail,
+ * avec la liste des pleins encore à vérifier, puis le mois précédent est noté clos (le verrouillage par la date vaut déjà depuis le 2).
+ * Le mois n'est noté clos qu'une fois l'e-mail parti : en cas d'échec, nouvel essai chaque matin jusqu'au 10 et alerte au bureau.
  */
+var CLOTURE_DU = '02', CLOTURE_AU = '10';
+function clotureQuotidienne_() {
+  try { return clotureAuto_(); } catch (e) {
+    var err = String(e.message || e), auj = aujourdhui_(), mois = moisPrecedentDe_(auj), dernier = auj.slice(8, 10) >= CLOTURE_AU;
+    journal_('auto', 'clôture en échec', err);
+    try {
+      MailApp.sendEmail({ to: params_().email_notif, name: 'EJEM Carburant', subject: '[Carburant] ÉCHEC de la clôture de ' + mois + ' : demande de recharge non envoyée',
+        htmlBody: '<p>La demande de recharge de ' + mois + ' n\'a pas pu être envoyée ce matin.</p>' +
+          '<p>' + (dernier ? '<b>C\'était le dernier essai automatique.</b>' : 'L\'appli réessaie demain matin.') +
+          ' Pour ne pas attendre : ouvre « Recharges du mois » dans l\'admin et génère la demande.</p><p>Erreur : ' + esc_(err) + '</p>' });
+    } catch (e2) { journal_('auto', 'alerte de clôture non envoyée', String(e2.message || e2)); }
+    return null;
+  }
+}
 function clotureAuto_() {
-  var auj = aujourdhui_(), mois = moisPrecedentDe_(auj), p = params_(), clos = moisClos_();
-  if (auj.slice(8, 10) !== '02' || clos.indexOf(mois) >= 0) return null;
-  clos.push(mois); p.mois_clos = clos.join(','); ecrireParams_(p);
+  var auj = aujourdhui_(), jour = auj.slice(8, 10), mois = moisPrecedentDe_(auj), p = params_();
+  if (jour < CLOTURE_DU || jour > CLOTURE_AU || moisClos_().indexOf(mois) >= 0) return null;
   var L = lignesRecharge_(mois), pdf = demandeRecharge_(L.map(function (l) { return { vehicule_id: l.id, montant: l.besoin }; }));
   var av = lire_onglet_('Pleins').filter(function (r) { return fmt_(r.mois).slice(0, 7) === mois && r.statut === 'À vérifier'; });
   var td = 'style="border:1px solid #ccc;padding:4px 8px"';
@@ -382,6 +396,7 @@ function clotureAuto_() {
       L.map(function (l) { return '<tr><td ' + td + '>' + esc_(l.nom) + '</td><td ' + td + '>' + l.solde_desire + '</td><td ' + td + '>' + l.solde.toFixed(3) + ' (' + l.solde_date + ')</td><td ' + td + '>' + l.conso.toFixed(3) + '</td><td ' + td + '><b>' + l.besoin + '</b></td></tr>'; }).join('') + '</table>' +
       (av.length ? '<p><b>' + av.length + ' ticket(s) encore à vérifier</b> (corrigeables dans l\'admin) : ' + av.map(function (r) { return esc_(fmt_(r.date) + ' ' + r.montant + ' DT'); }).join(', ') + '</p>' : '') +
       '<p>Pour changer un montant, ouvre « Recharges du mois » dans l\'admin et génère à nouveau la demande.</p>' });
+  p = params_(); p.mois_clos = moisClos_().concat(mois).join(','); ecrireParams_(p); // relus ici : un réglage changé entre-temps n'est pas écrasé
   journal_('auto', 'clôture', mois);
   return mois;
 }

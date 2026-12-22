@@ -97,6 +97,44 @@ test('clôture automatique le 2 : mois verrouillé, demande préremplie par e-ma
   assert.equal(typeof g.adminCloturer, 'undefined');
 });
 
+test('clôture : e-mail en échec le 2 = mois pas clos, alerte au bureau, nouvel essai le lendemain, puis plus rien', () => {
+  const { g, plein } = parc('2026-11-28');
+  plein({ compteur: 115400, solde: 1000, date: '2026-11-27' });
+  const envoyer = g.MailApp.sendEmail;
+  g.MailApp.sendEmail = (m) => { if (m.attachments) throw new Error('Service indisponible'); envoyer(m); };
+  g.mails.length = 0; vmAujourdhui(g, '2026-12-02'); g.alertesQuotidiennes();
+  assert.deepEqual(g.moisClos_(), []);
+  const a = g.mails.find((x) => /ÉCHEC de la clôture de 2026-11/.test(x.subject));
+  assert.ok(a); assert.equal(a.to, 'vehicule@ejem.tn'); assert.match(a.htmlBody, /réessaie demain/); assert.match(a.htmlBody, /Service indisponible/);
+  g.MailApp.sendEmail = envoyer; g.mails.length = 0;
+  vmAujourdhui(g, '2026-12-03'); g.alertesQuotidiennes();
+  assert.deepEqual(g.moisClos_(), ['2026-11']);
+  assert.equal(g.mails.filter((x) => /Clôture de 2026-11/.test(x.subject)).length, 1);
+  g.mails.length = 0; vmAujourdhui(g, '2026-12-04'); g.alertesQuotidiennes();
+  assert.equal(g.mails.filter((x) => /lôture/.test(x.subject)).length, 0, 'une seule demande');
+});
+
+test('clôture : PDF en échec, tous les e-mails en panne, dernier essai le 10, déclencheur raté le 2', () => {
+  const { g, plein } = parc('2026-11-28');
+  plein({ compteur: 115400, solde: 1000, date: '2026-11-27' });
+  const ordre = g.ordreRecharge_, envoyer = g.MailApp.sendEmail;
+  g.ordreRecharge_ = () => { throw new Error('PDF'); };
+  g.mails.length = 0; vmAujourdhui(g, '2026-12-10'); g.clotureQuotidienne_();
+  assert.match(g.mails[0].htmlBody, /dernier essai/); assert.deepEqual(g.moisClos_(), []);
+  g.MailApp.sendEmail = () => { throw new Error('quota'); };
+  g.clotureQuotidienne_(); // l'alerte échoue aussi : rien ne casse, le journal garde la trace
+  assert.ok(g.lire_onglet_('Journal').some((l) => l.action === 'alerte de clôture non envoyée'));
+  g.ordreRecharge_ = ordre; g.MailApp.sendEmail = envoyer;
+  vmAujourdhui(g, '2026-12-11'); assert.equal(g.clotureAuto_(), null, 'plus d\'essai après le 10');
+  vmAujourdhui(g, '2026-12-05'); assert.equal(g.clotureAuto_(), '2026-11', 'rattrapage si le déclencheur a manqué le 2');
+});
+
+test('clôture de décembre le 2 janvier', () => {
+  const { g } = parc('2026-12-28');
+  vmAujourdhui(g, '2027-01-02'); assert.equal(g.clotureQuotidienne_(), '2026-12');
+  assert.deepEqual(g.moisClos_(), ['2026-12']);
+});
+
 function vmAujourdhui(g, d) { require('vm').runInContext(`aujourdhui_ = function () { return '${d}'; }`, g); }
 
 test('vidange : compteur et date obligatoires, facture', () => {
@@ -164,6 +202,7 @@ test('documents : envoi chauffeur, rappel immédiat, validation, verrou, refus e
 
 test('chariot : assurance seulement ; rappels d\'échéance aussi au chauffeur', () => {
   const { g, id } = parc();
+  g.ecrireParams_({ ...g.params_(), mois_clos: '2026-11' }); // le 5, novembre est déjà clos : pas d'e-mail de clôture ici
   g.adminEnregistrerVehicule({ id, nom: 'Iveco Daily 35C15', immat: '4212 TU 240', type: 'camion', doc_assurance: '2026-12-20' });
   g.adminEnregistrerChauffeur({ email: 'nidhal@ejem.tn', prenom: 'Nidhal', nom: 'Zouaoui', vehicule_id: id, permis_exp: '2026-12-10' }, 'nidhal@ejem.tn');
   g.mails.length = 0;
