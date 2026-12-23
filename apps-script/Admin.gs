@@ -396,7 +396,8 @@ function clotureAuto_() {
       L.map(function (l) { return '<tr><td ' + td + '>' + esc_(l.nom) + '</td><td ' + td + '>' + l.solde_desire + '</td><td ' + td + '>' + l.solde.toFixed(3) + ' (' + l.solde_date + ')</td><td ' + td + '>' + l.conso.toFixed(3) + '</td><td ' + td + '><b>' + l.besoin + '</b></td></tr>'; }).join('') + '</table>' +
       (av.length ? '<p><b>' + av.length + ' ticket(s) encore à vérifier</b> (corrigeables dans l\'admin) : ' + av.map(function (r) { return esc_(fmt_(r.date) + ' ' + r.montant + ' DT'); }).join(', ') + '</p>' : '') +
       '<p>Pour changer un montant, ouvre « Recharges du mois » dans l\'admin et génère à nouveau la demande.</p>' });
-  p = params_(); p.mois_clos = moisClos_().concat(mois).join(','); ecrireParams_(p); // relus ici : un réglage changé entre-temps n'est pas écrasé
+  // Réglages relus dans le classeur juste avant d'écrire (et non repris de la mémoire de l'appel) : un réglage changé entre-temps n'est pas écrasé.
+  oublier_('Parametres'); p = params_(); p.mois_clos = moisClos_().concat(mois).join(','); ecrireParams_(p);
   journal_('auto', 'clôture', mois);
   return mois;
 }

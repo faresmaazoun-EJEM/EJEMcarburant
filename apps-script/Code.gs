@@ -116,7 +116,7 @@ function doGet() { return pageAdmin_(); }
 /* ---------- Connexion ---------- */
 
 /** Identifiant d'un visage : il ne révèle pas l'e-mail du chauffeur (la liste est lisible sans connexion). */
-function idVisage_(c) { return hash_(PropertiesService.getScriptProperties().getProperty('SHEET_ID'), 'visage:' + c.email).replace(/[^A-Za-z0-9]/g, '').slice(0, 16); }
+function idVisage_(c) { return hash_(idRegistre_(), 'visage:' + c.email).replace(/[^A-Za-z0-9]/g, '').slice(0, 16); }
 
 /**
  * Écran d'ouverture : prénom, véhicule et photo des chauffeurs actifs qui ont un code et un véhicule.
@@ -136,18 +136,18 @@ function visages_() {
 function connexionVisage_(q) {
   var c = lire_onglet_('Chauffeurs').filter(function (x) { return x.statut === 'Actif' && x.pin_hash && idVisage_(x) === String(q.id || ''); })[0];
   if (!c) throw new Error('Chauffeur introuvable : appelle le bureau');
-  return verifierCode_(c, q.pin, 'Code incorrect');
+  return verifierCode_(c, q.pin, 'Code incorrect', q.photo);
 }
 
 /** Ancienne connexion par e-mail : gardée pour un téléphone qui a encore la page d'avant la v4.11. */
 function connexion_(q) {
   var c = trouver_('Chauffeurs', 'email', norm_(q.email));
   if (!c || c.statut !== 'Actif') throw new Error('E-mail ou code incorrect');
-  return verifierCode_(c, q.pin, 'E-mail ou code incorrect');
+  return verifierCode_(c, q.pin, 'E-mail ou code incorrect', q.photo);
 }
 
 /** Contrôle le code (5 erreurs = 15 minutes de blocage pour ce chauffeur) puis ouvre une session de 30 jours. */
-function verifierCode_(c, code, refus) {
+function verifierCode_(c, code, refus, photo) {
   var email = c.email;
   var maintenant = new Date();
   if (c.bloque_jusqua && new Date(c.bloque_jusqua) > maintenant) throw new Error('Trop d\'essais : réessaie dans 15 minutes ou appelle l\'administrateur');
@@ -163,7 +163,7 @@ function verifierCode_(c, code, refus) {
   majLigne_('Chauffeurs', 'email', email, { echecs: 0, bloque_jusqua: '', pin: c.code_source === 'CIN' ? '' : String(code) });
   var jeton = Utilities.getUuid();
   ajouter_('Sessions', { jeton: jeton, email: email, expire: new Date(maintenant.getTime() + 30 * 86400000).toISOString() });
-  var r = accueil_({ jeton: jeton });
+  var r = accueil_({ jeton: jeton, photo: photo });
   r.jeton = jeton; r.mail = email; // l'e-mail range sur le téléphone les pleins en attente d'envoi de ce chauffeur
   return r;
 }
@@ -187,6 +187,8 @@ function accueil_(q) {
   var st = statsMois_(pleins, mois), stPrec = statsMois_(pleins, moisPrecedent_(mois));
   var obj = +v.objectif, budget = +v.solde_desire;
   var docs = docsChauffeur_(s.c, v);
+  // La photo du véhicule pèse plus que tout le reste de l'accueil : elle n'est renvoyée que si le téléphone n'a pas déjà cette version.
+  var pv = versionPhoto_(v.photo_id), photo = pv && String(q.photo || '') === pv ? null : photo_(v.photo_id);
   var hist = [];
   for (var i = 5, m = mois; i >= 0; i--) { hist.unshift({ mois: m, conso: statsMois_(pleins, m).conso }); m = moisPrecedent_(m); }
   return {
@@ -194,7 +196,7 @@ function accueil_(q) {
     vehicule: {
       nom: v.nom, immat: v.immat, type: v.type, unite: v.unite, age: ageVehicule(v.annee_modele, auj),
       compteur: +v.compteur, carte: String(v.carte).slice(-4), solde: +v.solde, solde_date: fmt_(v.solde_date),
-      objectif: obj, budget: budget, photo: photo_(v.photo_id)
+      objectif: obj, budget: budget, photo: photo, photo_v: pv
     },
     vidange: etatVidange(v),
     docs: docs.filter(function (d) { return d.date; }).map(function (d) { return { nom: d.nom, jours: d.jours, etat: d.etat }; }),
@@ -497,6 +499,8 @@ function retirerEffets_(r) {
  * o : { statut, motif, qui, action, photos }. Renvoie la ligne mise à jour.
  */
 function changerOp_(r, p, o) {
+  // Une opération se change sur des données relues à l'instant (pas sur la mémoire de l'appel) : photos et contrôles ont pu prendre du temps.
+  oublier_('Vehicules'); oublier_('Pleins');
   retirerEffets_(r);
   var maj = { statut: o.statut, motif: o.motif || '' }, hist;
   try { hist = JSON.parse(r.historique || '[]'); } catch (e) { hist = []; }
@@ -730,8 +734,19 @@ function alertesQuotidiennes() {
 
 /* ---------- Accès au registre ---------- */
 
+/*
+ * Mémoire d'un seul appel (elle repart de zéro à chaque appel du téléphone, de l'admin ou d'un déclencheur) :
+ * le classeur est ouvert une fois et un onglet n'est pas relu dix fois de suite. Avant, une modification de ticket rouvrait le classeur 27 fois.
+ * Deux garde-fous pour ne jamais décider sur de vieilles données :
+ * - toute écriture oublie l'onglet écrit : la lecture suivante voit ce qui vient d'être écrit ;
+ * - un onglet gardé ne sert que 2 secondes : après un envoi d'e-mail, de photo ou une lecture par l'IA, il est relu dans le classeur.
+ */
+var MEMO_ = { id: null, ss: null, f: {}, d: {} }, MEMO_MS = 2000;
+function oublier_(nom) { delete MEMO_.d[nom]; }
+function idRegistre_() { return MEMO_.id || (MEMO_.id = PropertiesService.getScriptProperties().getProperty('SHEET_ID')); }
 function feuille_(nom) {
-  var ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID')), f = ss.getSheetByName(nom);
+  if (MEMO_.f[nom]) return MEMO_.f[nom];
+  var ss = MEMO_.ss || (MEMO_.ss = SpreadsheetApp.openById(idRegistre_())), f = ss.getSheetByName(nom);
   // Onglet ajouté par une nouvelle version (ex. Documents) : créé au premier usage, sans relancer installer().
   if (!f && ONGLETS[nom]) {
     f = ss.insertSheet(nom);
@@ -739,13 +754,22 @@ function feuille_(nom) {
     f.getRange(1, 1, 1, ONGLETS[nom].length).setValues([ONGLETS[nom]]).setFontWeight('bold');
     f.setFrozenRows(1);
   }
+  if (f) MEMO_.f[nom] = f;
   return f;
+}
+/** Valeurs d'un onglet, gardées 2 secondes au plus. Ne jamais les modifier : lire_onglet_ en fait des objets neufs à chaque fois. */
+function valeurs_(nom) {
+  var m = MEMO_.d[nom], t = Date.now();
+  if (m && t - m.le >= 0 && t - m.le < MEMO_MS) return m.v;
+  var v = feuille_(nom).getDataRange().getValues();
+  MEMO_.d[nom] = { v: v, le: Date.now() };
+  return v;
 }
 
 /** Lignes d'un onglet sous forme d'objets { colonne: valeur }. */
 function lire_onglet_(nom) {
-  var val = feuille_(nom).getDataRange().getValues(), t = val.shift();
-  return val.map(function (l) { var o = {}; t.forEach(function (k, i) { o[k] = l[i]; }); return o; });
+  var val = valeurs_(nom), t = val[0];
+  return val.slice(1).map(function (l) { var o = {}; t.forEach(function (k, i) { o[k] = l[i]; }); return o; });
 }
 function trouver_(nom, col, val) { return lire_onglet_(nom).filter(function (o) { return String(o[col]) === String(val); })[0]; }
 // appendRow ignore le format texte : « 14.5 » deviendrait le 14 mai. On écrit en texte, sous verrou pour ne pas écraser une ligne.
@@ -754,17 +778,19 @@ function ajouter_(nom, o) {
   verrou.waitLock(20000);
   try {
     // On écrit selon l'en-tête réel de l'onglet ; une colonne ajoutée par une nouvelle version y est créée.
-    var t = (f.getDataRange().getValues()[0] || []).map(String);
+    // Seule la première ligne est lue (avant : tout l'onglet, à chaque ligne ajoutée au Journal ou aux Pleins).
+    var t = f.getRange(1, 1, 1, Math.max(1, f.getLastColumn())).getValues()[0].map(String);
     if (!t.filter(String).length) t = [];
     ONGLETS[nom].forEach(function (k) { if (t.indexOf(k) < 0) { t.push(k); f.getRange(1, t.length).setNumberFormat('@').setValue(k); } });
     var l = t.map(function (k) { return o[k] === undefined ? '' : String(o[k]); });
     f.getRange(f.getLastRow() + 1, 1, 1, l.length).setNumberFormat('@').setValues([l]);
-  } finally { verrou.releaseLock(); }
+  } finally { oublier_(nom); verrou.releaseLock(); }
 }
 /** Ferme toutes les sessions d'un chauffeur (nouveau PIN). */
 function fermerSessions_(email) {
   var f = feuille_('Sessions'), d = f.getDataRange().getValues(), t = d[0] || [], ie = t.indexOf('email'), ix = t.indexOf('expire');
   for (var i = 1; i < d.length; i++) if (String(d[i][ie]) === email) f.getRange(i + 1, ix + 1).setNumberFormat('@').setValue(new Date(0).toISOString());
+  oublier_('Sessions');
 }
 /** Chaque nuit : les sessions expirées sont effacées (l'onglet ne grossit plus). */
 function nettoyerSessions_() {
@@ -773,15 +799,26 @@ function nettoyerSessions_() {
   if (garder.length === d.length) return;
   if (d.length) f.getRange(2, 1, d.length, t.length).clearContent();
   if (garder.length) f.getRange(2, 1, garder.length, t.length).setNumberFormat('@').setValues(garder.map(function (l) { return l.map(String); }));
+  oublier_('Sessions');
 }
 function majLigne_(nom, col, val, champs) {
+  oublier_(nom);   // l'onglet est relu juste avant d'écrire, puis oublié : la lecture suivante voit l'écriture
   var f = feuille_(nom), d = f.getDataRange().getValues(), t = d[0], ic = t.indexOf(col);
   for (var i = 1; i < d.length; i++) if (String(d[i][ic]) === String(val)) {
+    var parCol = {};
     Object.keys(champs).forEach(function (k) {
       // Colonne ajoutée par une nouvelle version : on crée son en-tête au lieu d'échouer.
       if (t.indexOf(k) < 0) { t.push(k); f.getRange(1, t.length).setNumberFormat('@').setValue(k); }
-      f.getRange(i + 1, t.indexOf(k) + 1).setNumberFormat('@').setValue(champs[k] === undefined ? '' : String(champs[k]));
+      parCol[t.indexOf(k)] = champs[k] === undefined ? '' : String(champs[k]);
     });
+    // Une écriture par suite de colonnes voisines (avant : une par cellule, 20 pour une modification de ticket).
+    // Seules les cellules demandées sont écrites : une autre écriture faite au même moment sur la même ligne n'est pas effacée.
+    var cols = Object.keys(parCol).map(Number).sort(function (a, b) { return a - b; });
+    for (var a = 0, b; a < cols.length; a = b + 1) {
+      b = a;
+      while (b + 1 < cols.length && cols[b + 1] === cols[b] + 1) b++;
+      f.getRange(i + 1, cols[a] + 1, 1, b - a + 1).setNumberFormat('@').setValues([cols.slice(a, b + 1).map(function (c) { return parCol[c]; })]);
+    }
     return;
   }
   throw new Error('Introuvable : ' + nom + ' ' + val);
@@ -796,6 +833,7 @@ function ecrireParams_(p) {
   var f = feuille_('Parametres'); f.getRange(2, 1, Math.max(1, f.getLastRow()), 2).clearContent();
   var l = Object.keys(p).map(function (k) { return [k, p[k]]; });
   f.getRange(2, 1, l.length, 2).setNumberFormat('@').setValues(l.map(function (x) { return [x[0], String(x[1])]; }));
+  oublier_('Parametres');
 }
 /** Prix au litre Total en vigueur (paramètre prix_connus, séparés par ; ), à changer dans l'admin quand l'État change les prix. */
 function prixConnus_() { return String(params_().prix_connus || PARAMS_DEFAUT.prix_connus).split(/[;\s]+/).map(num_).filter(function (x) { return x > 0; }); }
@@ -805,15 +843,37 @@ function sousDossier_(mois) {
   var racine = DriveApp.getFolderById(params_().dossier_photos), it = racine.getFoldersByName(mois);
   return it.hasNext() ? it.next() : racine.createFolder(mois);
 }
+/*
+ * Photo prête à afficher (« data:image… »), gardée 6 heures dans la mémoire partagée de Google.
+ * Cette mémoire prend 100 Ko au plus par valeur : une grande photo (celle d'un véhicule) y est gardée en morceaux.
+ * Avant, elle n'était pas gardée du tout et Drive était relu à chaque accueil du chauffeur et à chaque ouverture de l'admin.
+ */
+var PHOTO_MORCEAU = 90000, PHOTO_MORCEAUX_MAX = 8, PHOTO_DUREE = 21600;
 function photo_(id) {
   if (!id) return null;
-  var cache = CacheService.getScriptCache(), k = 'photo:' + id, c = cache.get(k);
-  if (c) return c;
+  var cache = CacheService.getScriptCache(), k = 'photo:' + id, c = cache.get(k), i;
+  if (c && c.indexOf('morceaux:') !== 0) return c;
+  if (c) {
+    // « morceaux:N:longueur » : on recolle ; s'il en manque un (Google peut en retirer), la photo est relue dans Drive, jamais servie tronquée.
+    var m = c.split(':'), cles = [];
+    for (i = 0; i < +m[1]; i++) cles.push(k + ':' + i);
+    var tous = cache.getAll(cles), entier = cles.map(function (x) { return tous[x] || ''; }).join('');
+    if (entier.length === +m[2]) return entier;
+  }
   var b = Utilities.base64Encode(DriveApp.getFileById(id).getBlob().getBytes());
   b = 'data:image/' + (b.indexOf('iVBOR') === 0 ? 'png' : 'jpeg') + ';base64,' + b;
-  if (b.length < 90000) cache.put(k, b, 21600);
+  try {
+    var n = Math.ceil(b.length / PHOTO_MORCEAU);
+    if (n <= 1) cache.put(k, b, PHOTO_DUREE);
+    else if (n <= PHOTO_MORCEAUX_MAX) {
+      for (i = 0; i < n; i++) cache.put(k + ':' + i, b.substr(i * PHOTO_MORCEAU, PHOTO_MORCEAU), PHOTO_DUREE);
+      cache.put(k, 'morceaux:' + n + ':' + b.length, PHOTO_DUREE - 60);   // l'index part avant ses morceaux
+    }
+  } catch (e) { /* mémoire indisponible : la photo sera relue dans Drive la prochaine fois */ }
   return b;
 }
+/** Version d'une photo, à garder sur le téléphone : elle change quand la photo change et ne révèle pas son identifiant Drive. */
+function versionPhoto_(id) { return id ? hash_('photo', String(id)).replace(/[^A-Za-z0-9]/g, '').slice(0, 12) : ''; }
 
 /* ---------- Petits outils ---------- */
 

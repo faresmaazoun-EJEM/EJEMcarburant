@@ -10,6 +10,21 @@
 
   let jeton = stock.get('jeton'), data = null, mail = stock.get('mail') || '', pin = '', err = '';
 
+  /*
+   * Photo du véhicule gardée sur le téléphone : elle pèse plus que tout le reste de l'accueil.
+   * Le téléphone dit quelle version il a ; le serveur ne renvoie la photo que si elle a changé.
+   */
+  const photoGardee = () => { try { return JSON.parse(stock.get('photo') || 'null') || {}; } catch { return {}; } };
+  function rangerPhoto(d) {
+    const v = d && d.vehicule;
+    if (!v || !('photo_v' in v)) return d; // serveur d'avant : la photo arrive à chaque fois, rien à garder
+    const g = photoGardee();
+    if (v.photo) stock.set('photo', JSON.stringify({ v: v.photo_v, d: v.photo }));
+    else if (v.photo_v && g.v === v.photo_v) v.photo = g.d;
+    else if (!v.photo_v) stock.set('photo', null);
+    return d;
+  }
+
   /** Appel au serveur Apps Script (texte brut = pas de pré-requête CORS). */
   async function api(action, q = {}) {
     if (!window.API_URL) throw new Error('Serveur non configuré : prévenir l\'administrateur');
@@ -77,7 +92,7 @@
       else {
         connexionEnCours = true;
         try {
-          data = await attendre('Connexion…', () => api('connexion_visage', { id: qui, pin }));
+          data = rangerPhoto(await attendre('Connexion…', () => api('connexion_visage', { id: qui, pin, photo: photoGardee().v || '' })));
           jeton = data.jeton; mail = data.mail; stock.set('jeton', jeton); stock.set('mail', mail); pin = ''; qui = null;
           return accueil();
         } catch (e) { err = e.message; visagesLe = 0; }
@@ -104,12 +119,12 @@
     let horsLigne = false;
     if (recharger || !data) {
       try {
-        data = await attendre('Chargement…', () => api('accueil'));
+        data = rangerPhoto(await attendre('Chargement…', () => api('accueil', { photo: photoGardee().v || '' })));
         // Copie (sans la photo du véhicule) pour ouvrir l'appli sans réseau.
         stock.set('donnees', JSON.stringify({ mail, data: { ...data, vehicule: { ...data.vehicule, photo: null } } }));
       } catch (e) {
         let c = null; try { c = JSON.parse(stock.get('donnees') || 'null'); } catch { }
-        if (e.horsLigne && c && c.mail === mail) { data = c.data; horsLigne = true; }
+        if (e.horsLigne && c && c.mail === mail) { data = rangerPhoto(c.data); horsLigne = true; }
         else { if (jeton) { A.innerHTML = `<div class="c" style="margin:20px">${esc(e.message)}</div>`; } return; }
       }
     }
