@@ -230,23 +230,39 @@ function lire_(q) {
 }
 
 /**
- * Lit les photos avec Gemini ; s'il est surchargé (503, 429), un 2e essai 3 s après ; puis Mistral en secours.
- * Renvoie null si aucun moteur n'a pu lire. Le moteur qui a lu est noté dans le Journal.
+ * Lit les photos avec Gemini, puis Mistral en secours. Renvoie null si aucun moteur n'a pu lire.
+ * Panne du 24/12/2026 (Iveco, 25 min perdues) : Gemini saturé tôt le matin, puis sans réponse 45 s à chaque essai.
+ * Donc : si Gemini a échoué il y a moins de 15 min, on ne le réessaie pas ; de 5 h à 9 h (Tunis), Mistral passe en premier.
+ * Le moteur qui a lu est noté dans le Journal.
  */
 function ia_(consigne, images) {
   var props = PropertiesService.getScriptProperties(), photos = images.filter(photoValide_);
   var g = props.getProperty('GEMINI_KEY'), m = props.getProperty('MISTRAL_KEY'), r = null;
-  if (g) {
+  var cache = CacheService.getScriptCache(), geminiKo = g && cache.get(IA_GEMINI_KO);
+  var gemini = function () {
     r = essai_(function () { return lireGemini_(consigne, photos, g); });
-    if (!r && /^(503|429)$/.test(String(IA_CODE))) { Utilities.sleep(3000); r = essai_(function () { return lireGemini_(consigne, photos, g); }); }
-    if (r) { journal_('ia', 'lu par Gemini', ''); return r; }
-  }
-  if (m) {
+    // Sans Mistral, un 2e essai 3 s après une surcharge (503, 429) ; avec Mistral, on passe tout de suite au secours.
+    if (!r && !m && /^(503|429)$/.test(String(IA_CODE))) { Utilities.sleep(3000); r = essai_(function () { return lireGemini_(consigne, photos, g); }); }
+    if (r) { cache.remove(IA_GEMINI_KO); journal_('ia', 'lu par Gemini', ''); return r; }
+    cache.put(IA_GEMINI_KO, String(IA_CODE), IA_PAUSE_GEMINI);
+    return null;
+  };
+  var mistral = function (pourquoi) {
     r = essai_(function () { return lireMistral_(consigne, photos, m); });
-    if (r) { journal_('ia', 'lu par Mistral', g ? 'secours (Gemini : ' + IA_CODE + ')' : ''); return r; }
+    if (r) journal_('ia', 'lu par Mistral', pourquoi);
+    return r;
+  };
+  if (m && (geminiKo || matinIa_())) {
+    if (mistral(geminiKo ? 'Gemini en pause (échec il y a moins de 15 min : ' + geminiKo + ')' : 'matin : Mistral en premier')) return r;
+    return g && !geminiKo ? gemini() : null;
   }
-  return null;
+  if (g && gemini()) return r;
+  return m ? mistral(g ? 'secours (Gemini : ' + IA_CODE + ')' : '') : null;
 }
+var IA_GEMINI_KO = 'ia:gemini_ko', IA_PAUSE_GEMINI = 900;
+/** De 5 h à 9 h, heure de Tunis : le créneau où Gemini sature (pannes des 19 et 24/12/2026). */
+function matinIa_() { var h = heureTunis_(); return h >= 5 && h < 9; }
+function heureTunis_() { return +Utilities.formatDate(new Date(), 'Africa/Tunis', 'H'); }
 var IA_CODE = '';
 /** Une photo absente arrive comme null, undefined, '' ou même le texte « null » : elle n'est jamais envoyée aux IA. */
 function photoValide_(b) { return typeof b === 'string' && b !== '' && b !== 'null' && b !== 'undefined'; }

@@ -189,7 +189,11 @@
     A.querySelectorAll('[data-v]').forEach((i) => i.oninput = () => { s.valeurs[i.dataset.v] = i.value; const n = A.querySelector(`[data-n="${i.dataset.v}"]`); if (n) n.textContent = lu(i.value); });
     document.getElementById('lire').onclick = async () => {
       try {
-        const r = await attendre('Lecture des photos…', () => api('lire', s.compteur ? { ticket: s.ticket, compteur: s.compteur } : { ticket: s.ticket }));
+        // Au-delà de 30 s (IA saturée, panne du 24/12/2026), on rend la main au chauffeur : la réponse tardive est ignorée.
+        const r = await attendre('Lecture des photos…', () => Promise.race([
+          api('lire', s.compteur ? { ticket: s.ticket, compteur: s.compteur } : { ticket: s.ticket }),
+          new Promise((_, non) => setTimeout(() => non(new Error('Lecture trop longue : tape les chiffres du ticket à la main.')), window.DELAI_LECTURE || 30000))
+        ]));
         s.ia = r.lu;
         if (r.lu.heure != null) { const h = /^(\d{1,2})[:hH.](\d{2})/.exec(String(r.lu.heure)); r.lu.heure = h ? h[1].padStart(2, '0') + ':' + h[2] : null; }
         Object.keys(r.lu).forEach((k) => { if (r.lu[k] != null && r.lu[k] !== '') s.valeurs[k] = String(r.lu[k]); });

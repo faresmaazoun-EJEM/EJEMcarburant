@@ -9,8 +9,8 @@
  * VERSION_APPLI et VERSION_NOTES sont mis à jour : l'admin relit le texte et l'annonce à tous (rien ne part tout seul).
  */
 
-var VERSION_APPLI = '4.11';
-var VERSION_NOTES = 'Connexion plus simple : touche ton visage, puis tape ton numéro de carte d\'identité, comme dans EJEM Stock. Plus d\'e-mail à taper.';
+var VERSION_APPLI = '4.12';
+var VERSION_NOTES = 'Lecture du ticket plus rapide le matin. Si elle dépasse 30 secondes, l\'appli te le dit tout de suite : tape alors les chiffres à la main.';
 var PUSH_MAX = 200, VERSION_MAX = 300, NOTIFS_JOURS = 90;
 var PUSH_API = 'https://api.onesignal.com/notifications';
 var PUSH_APPLI = 'https://faresmaazoun-ejem.github.io/EJEMcarburant/';
