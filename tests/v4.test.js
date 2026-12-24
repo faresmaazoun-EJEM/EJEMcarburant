@@ -116,7 +116,7 @@ test('admin : rejet qui défait les effets et recalcule les alertes suivantes ; 
   assert.throws(() => g.adminAnnulerOperation(op(2).id, 'x'), /déjà annulée/);
 });
 
-test('lecture IA : Gemini saturé (503) → nouvel essai puis Mistral', () => {
+test('lecture IA : Gemini saturé (503) → Mistral tout de suite (plus de 2e essai depuis le 24/12/2026)', () => {
   const { g, c } = parc();
   g.props.GEMINI_KEY = 'g'; g.props.MISTRAL_KEY = 'm';
   const urls = [];
@@ -127,7 +127,7 @@ test('lecture IA : Gemini saturé (503) → nouvel essai puis Mistral', () => {
   };
   const r = g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo });
   assert.equal(r.lu.montant, 88.2);
-  assert.equal(urls.filter((u) => u.includes('googleapis')).length, 2); assert.ok(urls.some((u) => u.includes('mistral')));
+  assert.equal(urls.filter((u) => u.includes('googleapis')).length, 1); assert.ok(urls.some((u) => u.includes('mistral')));
   assert.ok(g.lire_onglet_('Journal').some((j) => j.action === 'lu par Mistral'));
 });
 

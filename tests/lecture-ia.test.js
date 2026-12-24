@@ -77,3 +77,67 @@ test('serveur : contrôle avant envoi avec les prix des paramètres (modifiables
   assert.equal(g.appel({ action: 'controler', jeton: c.jeton, type: 'Carburant', valeurs: val('2,05', 32.7, 67.035) }).problemes.length, 0);
   assert.equal(g.adminDonnees().params.prix_connus, '2,305; 2,050');
 });
+
+// Panne du 24/12/2026 (Iveco) : Gemini saturé puis sans réponse, 25 min perdues avant la saisie à la main.
+const mistralOk = (o) => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ choices: [{ message: { content: JSON.stringify(o) } }] }) });
+
+test('Gemini en échec : pas de 2e essai, et pendant 15 min on passe directement à Mistral', () => {
+  const g = google('2026-12-24'); preparer(g);
+  g.props.GEMINI_KEY = 'cle'; g.props.MISTRAL_KEY = 'cle-m';
+  g.ajouterCode('heureTunis_ = function () { return 11; };');
+  const appels = [];
+  g.reseau = (u) => {
+    appels.push(u.includes('mistral') ? 'M' : 'G');
+    return u.includes('mistral') ? mistralOk({ montant: 130 }) : { getResponseCode: () => 503, getContentText: () => '{"error":{"code":503}}' };
+  };
+  const c = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' });
+  assert.equal(g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo }).lu.montant, 130);
+  assert.deepEqual(appels, ['G', 'M'], 'un seul essai Gemini avant Mistral');
+  assert.equal(g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo }).lu.montant, 130);
+  assert.deepEqual(appels, ['G', 'M', 'M'], 'Gemini en pause : Mistral direct');
+  const j = g.feuilles.Journal.d.map((l) => l.join(' | '));
+  assert.ok(j.some((l) => /lu par Mistral \| Gemini en pause/.test(l)));
+  // Fin de la pause (le cache a expiré) : Gemini est de nouveau essayé en premier.
+  delete g.garde['ia:gemini_ko'];
+  g.reseau = (u) => { appels.push(u.includes('mistral') ? 'M' : 'G'); return reponseGemini({ montant: 99 }); };
+  assert.equal(g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo }).lu.montant, 99);
+  assert.equal(appels.at(-1), 'G');
+});
+
+test('Gemini sans réponse (délai expiré) : mis en pause comme une surcharge', () => {
+  const g = google('2026-12-24'); preparer(g);
+  g.props.GEMINI_KEY = 'cle'; g.props.MISTRAL_KEY = 'cle-m';
+  g.ajouterCode('heureTunis_ = function () { return 14; };');
+  g.reseau = (u) => { if (u.includes('mistral')) return mistralOk({ montant: 130 }); throw new Error('Expiration du délai : ' + u); };
+  const c = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' });
+  assert.equal(g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo }).lu.montant, 130);
+  assert.ok(g.garde['ia:gemini_ko'], 'Gemini en pause');
+});
+
+test('De 5 h à 9 h : Mistral lit en premier, Gemini seulement si Mistral échoue', () => {
+  const g = google('2026-12-24'); preparer(g);
+  g.props.GEMINI_KEY = 'cle'; g.props.MISTRAL_KEY = 'cle-m';
+  g.ajouterCode('heureTunis_ = function () { return 6; };');
+  const appels = []; let mistralEnPanne = false;
+  g.reseau = (u) => {
+    appels.push(u.includes('mistral') ? 'M' : 'G');
+    if (u.includes('mistral')) return mistralEnPanne ? { getResponseCode: () => 500, getContentText: () => 'panne' } : mistralOk({ montant: 130 });
+    return reponseGemini({ montant: 131 });
+  };
+  const c = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' });
+  assert.equal(g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo }).lu.montant, 130);
+  assert.deepEqual(appels, ['M']);
+  mistralEnPanne = true;
+  assert.equal(g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo }).lu.montant, 131);
+  assert.deepEqual(appels, ['M', 'M', 'G']);
+  g.ajouterCode('heureTunis_ = function () { return 9; };'); mistralEnPanne = false;
+  g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo });
+  assert.equal(appels.at(-1), 'G', 'à 9 h, Gemini repasse en premier');
+});
+
+test('Heure de Tunis lue avec le fuseau Africa/Tunis', () => {
+  const g = google('2026-12-24');
+  let vu = null; g.Utilities.formatDate = (d, tz, f) => { vu = [tz, f]; return '7'; };
+  assert.equal(g.heureTunis_(), 7); assert.deepEqual(vu, ['Africa/Tunis', 'H']);
+  assert.equal(g.matinIa_(), true);
+});
