@@ -161,3 +161,50 @@ test('Heure de Tunis lue avec le fuseau Africa/Tunis', () => {
   assert.equal(g.heureTunis_(), 7); assert.deepEqual(vu, ['Africa/Tunis', 'H']);
   assert.equal(g.matinIa_(), true);
 });
+
+// Claude en premier (essai du 26/12/2026 sur 43 tickets validés).
+const claudeOk = (o, arret) => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ stop_reason: arret || 'end_turn', content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: JSON.stringify(o) }] }) });
+function troisMoteurs(claude, mistral) {
+  const g = google('2026-12-26'); preparer(g);
+  g.props.CLAUDE_API_KEY = 'cle-c'; g.props.GEMINI_KEY = 'cle'; g.props.MISTRAL_KEY = 'cle-m';
+  g.ajouterCode('heureTunis_ = function () { return 10; };');
+  const appels = [], envois = [];
+  g.reseau = (u, o) => {
+    const qui = u.includes('anthropic') ? 'C' : u.includes('mistral') ? 'M' : 'G';
+    appels.push(qui); envois.push(o);
+    return qui === 'C' ? claude(o) : qui === 'M' ? mistral(o) : reponseGemini({ montant: 132 });
+  };
+  const c = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' });
+  return { g, c, appels, envois, lire: () => g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo }) };
+}
+const panne = (code) => () => ({ getResponseCode: () => code, getContentText: () => '{"error":{}}' });
+
+test('Claude lit en premier, avec les 2 photos et la forme imposée ; Mistral et Gemini ne sont pas appelés', () => {
+  const t = troisMoteurs(() => claudeOk({ montant: 129 }), panne(500));
+  assert.equal(t.lire().lu.montant, 129);
+  assert.deepEqual(t.appels, ['C']);
+  const p = JSON.parse(t.envois[0].payload);
+  assert.equal(p.model, 'claude-haiku-5-5');
+  assert.equal(p.messages[0].content.filter((x) => x.type === 'image').length, 2);
+  assert.ok(p.output_config.format.schema.required.includes('compteur'));
+  assert.equal(p.temperature, undefined, 'temperature est refusée par ce modèle');
+  assert.ok(t.g.lire_onglet_('Journal').some((j) => j.action === 'lu par Claude'));
+});
+
+test('Claude en échec (crédits épuisés, muet ou réponse coupée) : Mistral prend le relais, puis Gemini', () => {
+  const cas = [panne(400), () => { throw new Error('Expiration du délai'); }, () => claudeOk({ montant: 1 }, 'max_tokens')];
+  for (const claude of cas) {
+    const t = troisMoteurs(claude, () => mistralOk({ montant: 130 }));
+    assert.equal(t.lire().lu.montant, 130); assert.deepEqual(t.appels, ['C', 'M']);
+  }
+  const t = troisMoteurs(panne(529), panne(500));
+  assert.equal(t.lire().lu.montant, 132); assert.deepEqual(t.appels, ['C', 'M', 'G']);
+});
+
+test('Claude et Mistral muets : pas de 3e moteur, la page doit garder la main avant 30 s', () => {
+  let t; const attendre = (o) => { t.g.ajouterCode('var _n = Date.now; Date.now = (function (f, s) { return function () { return f() + s; }; })(Date.now, ' + o.timeoutSeconds * 1000 + ');'); throw new Error('Expiration du délai'); };
+  t = troisMoteurs(attendre, attendre);
+  assert.equal(t.lire().ok, false);
+  assert.deepEqual(t.appels, ['C', 'M']);
+  assert.ok(t.envois.reduce((s, o) => s + o.timeoutSeconds, 0) <= 20);
+});

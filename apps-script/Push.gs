@@ -9,8 +9,8 @@
  * VERSION_APPLI et VERSION_NOTES sont mis à jour : l'admin relit le texte et l'annonce à tous (rien ne part tout seul).
  */
 
-var VERSION_APPLI = '4.13';
-var VERSION_NOTES = 'Lecture du ticket plus sûre : si la première IA ne répond pas en 12 secondes, une deuxième prend le relais toute seule, à toute heure.';
+var VERSION_APPLI = '4.14';
+var VERSION_NOTES = 'Lecture du ticket plus rapide et plus sûre : une nouvelle IA lit tes photos, et deux autres prennent le relais si elle ne répond pas. Vérifie toujours les chiffres avant l\'envoi.';
 var PUSH_MAX = 200, VERSION_MAX = 300, NOTIFS_JOURS = 90;
 var PUSH_API = 'https://api.onesignal.com/notifications';
 var PUSH_APPLI = 'https://faresmaazoun-ejem.github.io/EJEMcarburant/';

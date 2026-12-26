@@ -38,6 +38,7 @@ Pourquoi : l'IA lit le ticket et le compteur à la place du chauffeur. Gemini (G
 1. Ouvre https://aistudio.google.com/apikey › **Create API key** › copie la clé.
 2. Apps Script › **Paramètres du projet** › **Propriétés du script** › **Ajouter une propriété** : nom `GEMINI_KEY`, valeur = la clé › **Enregistrer**.
 3. Facultatif, en secours : propriété `MISTRAL_KEY` avec ta clé Mistral.
+4. Recommandé : propriété `CLAUDE_API_KEY` avec une clé de https://platform.claude.com. Claude lit alors en premier, puis Mistral, puis Gemini. Pour l'arrêter, supprime cette propriété : rien d'autre à changer.
 
 Sans clé, l'appli marche quand même : le chauffeur tape les chiffres.
 

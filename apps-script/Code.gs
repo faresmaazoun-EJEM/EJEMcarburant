@@ -2,7 +2,7 @@
  * EJEM Carburant – serveur (Google Apps Script, compte contact@ejem.tn).
  * Déploiement « Application Web » : exécuter en tant que moi, accès « Tout le monde ».
  * La page chauffeur (GitHub Pages) appelle doPost avec du JSON ; chaque appel est protégé par visage touché + code, puis jeton.
- * Les clés d'IA sont dans Paramètres du projet › Propriétés du script (GEMINI_KEY, MISTRAL_KEY), jamais dans le code.
+ * Les clés d'IA sont dans Paramètres du projet › Propriétés du script (CLAUDE_API_KEY, MISTRAL_KEY, GEMINI_KEY), jamais dans le code.
  */
 
 var TZ = 'Africa/Tunis';
@@ -226,22 +226,28 @@ function lire_(q) {
   if (!photoValide_(q.ticket)) throw new Error('Photo du ticket manquante');
   // La photo du compteur peut manquer (bouton « Lire » touché avant de la prendre) : on lit alors le ticket seul.
   var consigne = photoValide_(q.compteur) ? CONSIGNE_IA : CONSIGNE_IA + ' La photo du compteur n\'est pas fournie : mets compteur à null.';
-  var r = ia_(consigne, [q.ticket, q.compteur]);
+  var r = ia_(consigne, [q.ticket, q.compteur], SCHEMA_TICKET);
   if (!r) throw new Error('Lecture automatique indisponible : saisis les chiffres à la main');
   return { lu: r };
 }
 
 /**
- * Lit les photos avec Gemini, puis Mistral en secours. Renvoie null si aucun moteur n'a pu lire.
+ * Lit les photos avec Claude, puis Mistral, puis Gemini. Renvoie null si aucun moteur n'a pu lire.
+ * Essai du 26/12/2026 sur 43 tickets validés : Claude 42 justes (1 s), Mistral 39 (2,7 s), Gemini sans réponse.
+ * Sans CLAUDE_API_KEY, ou si Claude échoue (panne, crédits épuisés), les règles d'avant s'appliquent entre Gemini et Mistral :
  * Panne du 24/12/2026 (Iveco, 25 min perdues) : Gemini saturé tôt le matin, puis sans réponse 45 s à chaque essai.
  * Donc : si Gemini a échoué il y a moins de 15 min, on ne le réessaie pas ; de 5 h à 9 h (Tunis), Mistral passe en premier.
  * Panne du 26/12/2026 (Iveco, 10 h 55) : Gemini muet hors de ce créneau, Google attendait jusqu'à 6 min sans passer à Mistral.
  * Donc : chaque IA a IA_DELAI secondes pour répondre (la page, elle, rend la main à 30 s) ; au-delà, c'est un échec comme un autre.
  * Le moteur qui a lu est noté dans le Journal.
  */
-function ia_(consigne, images) {
+function ia_(consigne, images, schema) {
   var props = PropertiesService.getScriptProperties(), photos = images.filter(photoValide_);
-  var g = props.getProperty('GEMINI_KEY'), m = props.getProperty('MISTRAL_KEY'), r = null;
+  var k = props.getProperty('CLAUDE_API_KEY'), g = props.getProperty('GEMINI_KEY'), m = props.getProperty('MISTRAL_KEY'), r = null, debut = Date.now();
+  if (k) {
+    r = essai_(function () { return lireClaude_(consigne, photos, k, schema); });
+    if (r) { journal_('ia', 'lu par Claude', ''); return r; }
+  }
   var cache = CacheService.getScriptCache(), geminiKo = g && cache.get(IA_GEMINI_KO);
   var gemini = function () {
     r = essai_(function () { return lireGemini_(consigne, photos, g); });
@@ -256,14 +262,16 @@ function ia_(consigne, images) {
     if (r) journal_('ia', 'lu par Mistral', pourquoi);
     return r;
   };
-  if (m && (geminiKo || matinIa_())) {
-    if (mistral(geminiKo ? 'Gemini en pause (échec il y a moins de 15 min : ' + geminiKo + ')' : 'matin : Mistral en premier')) return r;
-    return g && !geminiKo ? gemini() : null;
+  if (m && (k || geminiKo || matinIa_())) {
+    if (mistral(geminiKo ? 'Gemini en pause (échec il y a moins de 15 min : ' + geminiKo + ')' : k ? 'secours (Claude : ' + IA_CODE + ')' : 'matin : Mistral en premier')) return r;
+    // Un 3e moteur seulement s'il peut encore finir avant que la page rende la main (30 s).
+    return g && !geminiKo && Date.now() - debut < 17000 ? gemini() : null;
   }
   if (g && gemini()) return r;
   return m ? mistral(g ? 'secours (Gemini : ' + IA_CODE + ')' : '') : null;
 }
 var IA_GEMINI_KO = 'ia:gemini_ko', IA_PAUSE_GEMINI = 900, IA_DELAI = 12;
+var IA_CLAUDE = 'claude-haiku-5-5', IA_DELAI_CLAUDE = 8;
 /** De 5 h à 9 h, heure de Tunis : le créneau où Gemini sature (pannes des 19 et 24/12/2026). */
 function matinIa_() { var h = heureTunis_(); return h >= 5 && h < 9; }
 function heureTunis_() { return +Utilities.formatDate(new Date(), 'Africa/Tunis', 'H'); }
@@ -272,6 +280,26 @@ var IA_CODE = '';
 function photoValide_(b) { return typeof b === 'string' && b !== '' && b !== 'null' && b !== 'undefined'; }
 
 function essai_(f) { try { return f(); } catch (e) { IA_CODE = 'réponse illisible'; journal_('ia', 'réponse illisible', String(e.message || e).slice(0, 200)); return null; } }
+
+/** Forme exacte de la réponse demandée à Claude (il ne peut rien renvoyer d'autre). */
+function schema_(champs) { return { type: 'object', additionalProperties: false, required: Object.keys(champs), properties: champs }; }
+var TEXTE_OU_NULL = { type: ['string', 'null'] }, NOMBRE_OU_NULL = { type: ['number', 'null'] };
+var SCHEMA_TICKET = schema_({ date: TEXTE_OU_NULL, heure: TEXTE_OU_NULL, station: TEXTE_OU_NULL, litres: NOMBRE_OU_NULL, prix: NOMBRE_OU_NULL,
+  montant: NOMBRE_OU_NULL, solde: NOMBRE_OU_NULL, compteur: NOMBRE_OU_NULL });
+var SCHEMA_DOC = schema_({ date: TEXTE_OU_NULL, categories: { type: ['array', 'null'], items: { type: 'string' } } });
+
+function lireClaude_(consigne, photos, cle, schema) {
+  var contenu = photos.map(function (b) { return { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b } }; }).concat([{ type: 'text', text: consigne }]);
+  var rep = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true, timeoutSeconds: IA_DELAI_CLAUDE, headers: { 'x-api-key': cle, 'anthropic-version': '2023-06-01' },
+    payload: JSON.stringify({ model: IA_CLAUDE, max_tokens: 8000, output_config: { effort: 'low', format: { type: 'json_schema', schema: schema } }, messages: [{ role: 'user', content: contenu }] })
+  });
+  IA_CODE = rep.getResponseCode();
+  if (IA_CODE !== 200) { journal_('ia', 'erreur Claude', rep.getContentText().slice(0, 300)); return null; }
+  var j = JSON.parse(rep.getContentText());
+  if (j.stop_reason !== 'end_turn') throw new Error('Claude arrêté : ' + j.stop_reason);
+  return JSON.parse(j.content.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join(''));
+}
 
 function lireGemini_(consigne, photos, cle) {
   var parts = [{ text: consigne }].concat(photos.map(function (b) { return { inline_data: { mime_type: 'image/jpeg', data: b } }; }));
@@ -589,7 +617,7 @@ var CONSIGNE_DOC = 'Tu lis la photo d\'un document tunisien : %s. Réponds uniqu
 function lireDocument_(q) {
   var s = session_(q), d = docsApplicables_(s.v).filter(function (x) { return x.k === q.k; })[0];
   if (!d || !q.photo) throw new Error('Photo manquante');
-  var r = ia_(CONSIGNE_DOC.replace('%s', d.nom), [q.photo, q.photo2]);
+  var r = ia_(CONSIGNE_DOC.replace('%s', d.nom), [q.photo, q.photo2], SCHEMA_DOC);
   if (!r) throw new Error('Lecture automatique indisponible : saisis la date à la main');
   return { lu: { date: /^\d{4}-\d{2}-\d{2}$/.test(r.date || '') ? r.date : null, categories: Array.isArray(r.categories) ? r.categories : null } };
 }
