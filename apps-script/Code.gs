@@ -38,7 +38,9 @@ var PARAMS_DEFAUT = {
   email_problemes: 'emballages@ejem.tn',
   delai_panne: '1',
   delai_urgent: '7',
-  delai_mois: '30'
+  delai_mois: '30',
+  km_mode: 'Essai',
+  km_email: ''
 };
 var TYPES = ['Carburant', 'Autre', 'Vidange'];
 /** Statuts qui sortent une opération de tous les calculs (conso, dépense, score, compteur, solde). */
@@ -712,6 +714,7 @@ function alertesQuotidiennes() {
   try { repriseQuotidienne_(); } catch (e) { journal_('auto', 'reprise Odoo en échec', String(e.message || e)); }
   try { rappelsProblemes_(); } catch (e) { journal_('auto', 'rappels problèmes en échec', String(e.message || e)); }
   clotureQuotidienne_();
+  try { kilometrageDuDimanche_(); } catch (e) { journal_('auto', 'kilométrage vers Odoo en échec', String(e.message || e)); }
   var auj = aujourdhui_(), props = PropertiesService.getScriptProperties(), msgs = [], perso = {};
   var actifs = lire_onglet_('Chauffeurs').filter(function (c) { return c.statut === 'Actif'; });
   // Échéance d'un document : une ligne pour l'admin et une pour le chauffeur concerné (décision de Fares).

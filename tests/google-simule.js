@@ -67,7 +67,7 @@ function google(aujourdhui, extra) {
   ctx.UrlFetchApp.fetchAll = (l) => l.map((r) => ctx.UrlFetchApp.fetch(r.url, r));
   vm.createContext(ctx);
   const avant = new Set(Object.keys(ctx));
-  ['Logique.gs', 'Code.gs', 'Admin.gs', 'Push.gs', 'Personnel.gs'].concat(extra || []).forEach((f) => vm.runInContext(fs.readFileSync(f.includes('/') ? f : __dirname + '/../apps-script/' + f, 'utf8'), ctx));
+  ['Logique.gs', 'Code.gs', 'Admin.gs', 'Push.gs', 'Personnel.gs', 'Kilometrage.gs'].concat(extra || []).forEach((f) => vm.runInContext(fs.readFileSync(f.includes('/') ? f : __dirname + '/../apps-script/' + f, 'utf8'), ctx));
   vm.runInContext(`aujourdhui_ = function () { return '${aujourdhui}'; }`, ctx);
   // Sur le vrai serveur, chaque appel (téléphone, admin, déclencheur) est une exécution neuve : la mémoire d'un appel (MEMO_) repart de zéro.
   // Ici, toute fonction du serveur appelée par un test compte pour une exécution ; les appels qu'elle fait elle-même n'en ouvrent pas d'autre.

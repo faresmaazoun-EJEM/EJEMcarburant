@@ -16,6 +16,7 @@ Pourquoi : c'est le serveur gratuit qui reçoit les pleins, range les photos et 
    - `Admin.html` (bouton **+** › HTML, nom `Admin`) ← [apps-script/Admin.html](../apps-script/Admin.html)
    - `Push.gs` (bouton **+** › Script, nom `Push`) ← [apps-script/Push.gs](../apps-script/Push.gs)
    - `Personnel.gs` (bouton **+** › Script, nom `Personnel`) ← [apps-script/Personnel.gs](../apps-script/Personnel.gs)
+   - `Kilometrage.gs` (bouton **+** › Script, nom `Kilometrage`) ← [apps-script/Kilometrage.gs](../apps-script/Kilometrage.gs)
    - `Donnees.gs` (bouton **+** › Script, nom `Donnees`) ← fichier privé fourni dans le fil du projet (pas sur GitHub)
 4. **Enregistrer** (icône disquette).
 
@@ -59,7 +60,17 @@ Pourquoi : les écrans Véhicules, Chauffeurs, Pleins à vérifier, Tableau de b
 
 L'admin vérifie elle-même le compte : même par l'URL publique des chauffeurs, un compte hors ejem.tn ne voit rien.
 
-**Odoo** : l'application ne communique pas avec Odoo (décision du 6 décembre 2026). Le champ « Id Odoo » de la fiche véhicule reste une simple référence.
+**Odoo** : chaque dimanche vers 7 h, le kilométrage validé part dans l'odomètre du véhicule (Parc automobile), par le relais de la trésorerie. Rien d'autre n'est envoyé, et Odoo ne modifie jamais l'appli. Le champ « Id Odoo » de la fiche véhicule est obligatoire pour les véhicules en km. Le chariot est exclu.
+
+Mise en service du kilométrage :
+1. Projet « EJEM Trésorerie – relais » : `Code.gs` et `Kilometrage.gs` déployés, puis exécuter `relierKilometrage`.
+2. Dans les 15 minutes, ici : exécuter `lierKilometrage`. Le secret passe tout seul, il n'y a rien à copier.
+3. Admin › **Paramètres** : e-mail d'alerte, et mode **Essai**. Admin › **Tableau de bord** › **Synchroniser avec Odoo (essai)** : rien n'est écrit dans Odoo.
+4. Après accord : exécuter `autoriserEcritureKilometrage` dans le projet Trésorerie, passer le mode à **Envoi**, puis **Envoyer ce km** pour chaque véhicule.
+
+Le bouton **Synchroniser avec Odoo** (admin › Tableau de bord) lance le même envoi à tout moment, sans attendre dimanche.
+
+Pour tout couper : Paramètres › mode **Arrêt**.
 
 **Documents** : le chauffeur envoie depuis l'onglet Documents la visite technique, l'assurance et la vignette de son véhicule (assurance seule pour le chariot) et son permis. Ils arrivent dans l'onglet « À vérifier » de l'admin. L'onglet Documents du registre est créé tout seul au premier envoi.
 
