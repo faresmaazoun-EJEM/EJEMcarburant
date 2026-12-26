@@ -114,6 +114,26 @@ test('Gemini sans réponse (délai expiré) : mis en pause comme une surcharge',
   assert.ok(g.garde['ia:gemini_ko'], 'Gemini en pause');
 });
 
+// Panne du 26/12/2026 (Iveco, 10 h 55) : Gemini muet, l'appel a duré plus de 3 min sans jamais passer à Mistral.
+test('IA muette : 12 s au plus par moteur, puis Mistral, et le tout tient dans les 30 s de la page', () => {
+  const g = google('2026-12-26'); preparer(g);
+  g.props.GEMINI_KEY = 'cle'; g.props.MISTRAL_KEY = 'cle-m';
+  g.ajouterCode('heureTunis_ = function () { return 10; };');
+  let secondes = 0; const appels = [];
+  g.reseau = (u, o) => {
+    appels.push(u.includes('mistral') ? 'M' : 'G');
+    // Sans réponse, le vrai serveur attend timeoutSeconds, ou 360 s si rien n'est demandé.
+    if (u.includes('mistral')) { assert.equal(o.timeoutSeconds, 12); secondes += 3; return mistralOk({ montant: 130 }); }
+    secondes += o.timeoutSeconds || 360; throw new Error('Expiration du délai : ' + u);
+  };
+  const c = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' });
+  assert.equal(g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo }).lu.montant, 130);
+  assert.deepEqual(appels, ['G', 'M']);
+  assert.ok(secondes <= 20, secondes + ' s');
+  assert.equal(g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo }).lu.montant, 130);
+  assert.deepEqual(appels, ['G', 'M', 'M'], 'lecture suivante : Mistral direct');
+});
+
 test('De 5 h à 9 h : Mistral lit en premier, Gemini seulement si Mistral échoue', () => {
   const g = google('2026-12-24'); preparer(g);
   g.props.GEMINI_KEY = 'cle'; g.props.MISTRAL_KEY = 'cle-m';

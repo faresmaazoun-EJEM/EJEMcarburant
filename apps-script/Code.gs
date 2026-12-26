@@ -235,6 +235,8 @@ function lire_(q) {
  * Lit les photos avec Gemini, puis Mistral en secours. Renvoie null si aucun moteur n'a pu lire.
  * Panne du 24/12/2026 (Iveco, 25 min perdues) : Gemini saturé tôt le matin, puis sans réponse 45 s à chaque essai.
  * Donc : si Gemini a échoué il y a moins de 15 min, on ne le réessaie pas ; de 5 h à 9 h (Tunis), Mistral passe en premier.
+ * Panne du 26/12/2026 (Iveco, 10 h 55) : Gemini muet hors de ce créneau, Google attendait jusqu'à 6 min sans passer à Mistral.
+ * Donc : chaque IA a IA_DELAI secondes pour répondre (la page, elle, rend la main à 30 s) ; au-delà, c'est un échec comme un autre.
  * Le moteur qui a lu est noté dans le Journal.
  */
 function ia_(consigne, images) {
@@ -261,7 +263,7 @@ function ia_(consigne, images) {
   if (g && gemini()) return r;
   return m ? mistral(g ? 'secours (Gemini : ' + IA_CODE + ')' : '') : null;
 }
-var IA_GEMINI_KO = 'ia:gemini_ko', IA_PAUSE_GEMINI = 900;
+var IA_GEMINI_KO = 'ia:gemini_ko', IA_PAUSE_GEMINI = 900, IA_DELAI = 12;
 /** De 5 h à 9 h, heure de Tunis : le créneau où Gemini sature (pannes des 19 et 24/12/2026). */
 function matinIa_() { var h = heureTunis_(); return h >= 5 && h < 9; }
 function heureTunis_() { return +Utilities.formatDate(new Date(), 'Africa/Tunis', 'H'); }
@@ -274,7 +276,7 @@ function essai_(f) { try { return f(); } catch (e) { IA_CODE = 'réponse illisib
 function lireGemini_(consigne, photos, cle) {
   var parts = [{ text: consigne }].concat(photos.map(function (b) { return { inline_data: { mime_type: 'image/jpeg', data: b } }; }));
   var rep = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + params_().ia_modele + ':generateContent', {
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-goog-api-key': cle },
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true, timeoutSeconds: IA_DELAI, headers: { 'x-goog-api-key': cle },
     payload: JSON.stringify({ contents: [{ parts: parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } })
   });
   IA_CODE = rep.getResponseCode();
@@ -285,7 +287,7 @@ function lireGemini_(consigne, photos, cle) {
 function lireMistral_(consigne, photos, cle) {
   var contenu = [{ type: 'text', text: consigne }].concat(photos.map(function (b) { return { type: 'image_url', image_url: 'data:image/jpeg;base64,' + b }; }));
   var rep = UrlFetchApp.fetch('https://api.mistral.ai/v1/chat/completions', {
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + cle },
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true, timeoutSeconds: IA_DELAI, headers: { Authorization: 'Bearer ' + cle },
     payload: JSON.stringify({ model: params_().ia_secours || PARAMS_DEFAUT.ia_secours, response_format: { type: 'json_object' }, temperature: 0, messages: [{ role: 'user', content: contenu }] })
   });
   IA_CODE = rep.getResponseCode();
