@@ -505,15 +505,26 @@ function photosOp_(r) {
 }
 function pareil_(a, b) { a = a instanceof Date ? fmt_(a) : String(a == null ? '' : a); b = String(b == null ? '' : b); return a === b || (a !== '' && b !== '' && +a === +b); }
 
-/** Ce qu'une opération écrit sur la fiche véhicule ; renvoie { champ: [avant, après] } pour pouvoir le défaire. */
-function appliquerEffets_(v, p) {
+/**
+ * Ce qu'une opération écrit sur la fiche véhicule ; renvoie { champ: [avant, après] } pour pouvoir le défaire.
+ * apres : opérations valides envoyées après elle (correction d'un ancien ticket). Elles gardent la main sur le solde et la vidange :
+ * le 26/12/2026, corriger le compteur d'un plein du 19/12 (Jumper) avait remis le solde du 19/12 à la place de celui du 24/12.
+ */
+function appliquerEffets_(v, p, apres) {
+  apres = apres || [];
   var maj = {}, eff = {};
   if (p.compteur > +v.compteur) maj.compteur = p.compteur;
-  if (p.solde_lu !== '') { maj.solde = p.solde_lu; maj.solde_date = p.date; }
-  if (p.type === 'Vidange') { maj.vid_compteur = p.compteur; maj.vid_date = p.date; }
+  if (p.solde_lu !== '' && !apres.some(function (o) { return String(o.solde_lu) !== ''; })) { maj.solde = p.solde_lu; maj.solde_date = p.date; }
+  if (p.type === 'Vidange' && !apres.some(function (o) { return o.type === 'Vidange'; })) { maj.vid_compteur = p.compteur; maj.vid_date = p.date; }
   Object.keys(maj).forEach(function (k) { eff[k] = [v[k] instanceof Date ? fmt_(v[k]) : String(v[k] == null ? '' : v[k]), String(maj[k])]; maj[k] = String(maj[k]); });
   if (Object.keys(maj).length) majLigne_('Vehicules', 'id', String(v.id), maj);
   return eff;
+}
+
+/** Opérations valides du même véhicule envoyées après r. */
+function suivantes_(r) {
+  var ops = pleinsVehicule_(r.vehicule_id);
+  return ops.slice(ops.map(function (o) { return o.id; }).indexOf(r.id) + 1).filter(compte_);
 }
 
 /**
@@ -562,7 +573,7 @@ function changerOp_(r, p, o) {
     diffOp_(opDe_(r), p).forEach(function (d) { trace.avant[d[0]] = String(opDe_(r)[d[0]]); trace.apres[d[0]] = String(p[d[0]]); });
     CHAMPS_OP.forEach(function (k) { maj[k] = String(p[k]); });
     maj.mois = moisDe(p.date);
-    maj.effets = JSON.stringify(appliquerEffets_(v, p));
+    maj.effets = JSON.stringify(appliquerEffets_(v, p, suivantes_(r)));
     Object.keys(o.photos || {}).forEach(function (k) { maj[k] = o.photos[k]; });
   } else maj.effets = '';
   hist.push(trace);
