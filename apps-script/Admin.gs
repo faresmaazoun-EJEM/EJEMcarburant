@@ -9,7 +9,7 @@ var CHAMPS_VEHICULE = ['nom', 'immat', 'type', 'unite', 'chauffeur_email', 'carb
   'compteur', 'carte', 'ancien_carte', 'solde_desire', 'vid_intervalle', 'vid_compteur', 'vid_date', 'huile', 'doc_visite', 'doc_assurance', 'assureur', 'doc_vignette', 'odoo_id'];
 var CHAMPS_CHAUFFEUR = ['email', 'prenom', 'nom', 'tel', 'vehicule_id', 'permis_cat', 'permis_exp', 'remarque'];
 var PARAMS_MODIFIABLES = ['email_notif', 'ia_modele', 'ia_secours', 'prix_connus', 'commerciale_total', 'commerciale_total_email',
-  'email_problemes', 'delai_panne', 'delai_urgent', 'delai_mois'];
+  'email_problemes', 'delai_panne', 'delai_urgent', 'delai_mois', 'km_mode', 'km_email'];
 
 /** Adresse de la personne connectée si elle a un compte ejem.tn, sinon erreur. */
 function admin_() {
@@ -54,7 +54,7 @@ function adminDonnees() {
     recharges: lire_onglet_('Recharges').map(function (r) { r.date = fmt_(r.date); r.mois = fmt_(r.mois).slice(0, 7); r.montant = +r.montant; return r; }),
     documents: docsLignes_().map(function (r) { ['date_fin', 'date_ia', 'date_prec'].forEach(function (k) { r[k] = fmt_(r[k]); }); return r; }),
     problemes: lire_onglet_('Problemes').map(function (r) { return vueProbleme_(r, auj); }),
-    params: params, cles: { gemini: !!props.getProperty('GEMINI_KEY'), mistral: !!props.getProperty('MISTRAL_KEY'), onesignal: !!(props.getProperty('ONESIGNAL_APP_ID') && props.getProperty('ONESIGNAL_KEY')) },
+    km: kmTableau_(), params: params, cles: { gemini: !!props.getProperty('GEMINI_KEY'), mistral: !!props.getProperty('MISTRAL_KEY'), onesignal: !!(props.getProperty('ONESIGNAL_APP_ID') && props.getProperty('ONESIGNAL_KEY')) },
     registre: SpreadsheetApp.openById(props.getProperty('SHEET_ID')).getUrl(), moi: admin_() };
 }
 
@@ -395,6 +395,7 @@ function clotureAuto_() {
       '<table style="border-collapse:collapse"><tr><th ' + td + '>Véhicule</th><th ' + td + '>Budget</th><th ' + td + '>Dernier solde lu</th><th ' + td + '>Consommation</th><th ' + td + '>À recharger</th></tr>' +
       L.map(function (l) { return '<tr><td ' + td + '>' + esc_(l.nom) + '</td><td ' + td + '>' + l.solde_desire + '</td><td ' + td + '>' + l.solde.toFixed(3) + ' (' + l.solde_date + ')</td><td ' + td + '>' + l.conso.toFixed(3) + '</td><td ' + td + '><b>' + l.besoin + '</b></td></tr>'; }).join('') + '</table>' +
       (av.length ? '<p><b>' + av.length + ' ticket(s) encore à vérifier</b> (corrigeables dans l\'admin) : ' + av.map(function (r) { return esc_(fmt_(r.date) + ' ' + r.montant + ' DT'); }).join(', ') + '</p>' : '') +
+      kmCloture_(td) +
       '<p>Pour changer un montant, ouvre « Recharges du mois » dans l\'admin et génère à nouveau la demande.</p>' });
   // Réglages relus dans le classeur juste avant d'écrire (et non repris de la mémoire de l'appel) : un réglage changé entre-temps n'est pas écrasé.
   oublier_('Parametres'); p = params_(); p.mois_clos = moisClos_().concat(mois).join(','); ecrireParams_(p);

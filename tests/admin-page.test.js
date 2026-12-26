@@ -25,6 +25,9 @@ const DONNEES = {
     { id: 'd2', envoye_le: '2026-12-04T08:00:00Z', type: 'permis', vehicule_id: '3', chauffeur_email: 'nidhal@ejem.tn', par: 'fares@ejem.tn', date_fin: '2029-06-30', categories: 'B', statut: 'Validé' }
   ]
 };
+DONNEES.params.km_mode = 'Envoi'; DONNEES.params.km_email = 'alerte@exemple.tn';
+DONNEES.km = { mode: 'Envoi', relie: true, le: '2026-12-06T06:10:00Z', reussi: '2026-12-06T06:10:00Z', essai: false, erreur: '', nb: 0, attente: 1, signal: [], releves: [],
+  vehicules: [{ id: '3', nom: 'Iveco Daily 35C15', immat: '4212 TU 240', appli: 118263, date: '2026-12-05', odoo: 116119, relie: false, envoye: false }] };
 const RECHARGES = [{ id: '3', nom: 'Iveco Daily 35C15', immat: '4212 TU 240', carte: '0602', solde_desire: 1500, solde: 1226.016, solde_date: '2026-12-05', conso: 412.5, besoin: 274 },
   { id: '5', nom: 'Chariot Hangcha 30', immat: 'ES 36252', carte: '0503', solde_desire: 230, solde: 47.701, solde_date: '2026-12-02', conso: 93.1, besoin: 183 }];
 
@@ -39,7 +42,7 @@ test('admin : les 6 onglets, sur PC et téléphone, et les bons appels serveur',
     p.on('console', (m) => process.env.DBG && console.log(m.text()));
     await p.exposeFunction('serveur', (f, args) => {
       appels.push([f, args]);
-      return { adminDonnees: DONNEES, adminRecharges: RECHARGES, adminPhotos: { ticket: '', compteur: '' }, adminPhotoDocument: { mime: 'image/jpeg', photo: 'data:image/jpeg;base64,AAAA' }, adminPdf: { nom: 'Recap.pdf', b64: 'JVBERg==' }, adminScores: [{ id: '3', score: 82 }],
+      return { adminDonnees: DONNEES, adminKmRattrapage: DONNEES.km, adminKmSynchro: DONNEES.km, adminRecharges: RECHARGES, adminPhotos: { ticket: '', compteur: '' }, adminPhotoDocument: { mime: 'image/jpeg', photo: 'data:image/jpeg;base64,AAAA' }, adminPdf: { nom: 'Recap.pdf', b64: 'JVBERg==' }, adminScores: [{ id: '3', score: 82 }],
         adminDemandeRecharge: { nom: 'DR-2026-12.pdf', b64: 'JVBERg==' } }[f] ?? '3';
     });
     await p.addInitScript(() => {
@@ -49,13 +52,19 @@ test('admin : les 6 onglets, sur PC et téléphone, et les bons appels serveur',
     await p.goto('file://' + path.join(__dirname, '../apps-script/Admin.html'));
     await p.waitForSelector('text=Iveco Daily 35C15');
     assert.ok(await p.isVisible('text=Vidange dans 81 km'));
-    for (const [o, texte] of [['c', '4821'], ['a', 'Lu par l\'IA'], ['h', 'opérations'], ['t', 'Par véhicule'], ['r', 'Consommation du mois'], ['p', 'Commerciale Total']]) {
+    for (const [o, texte] of [['c', '4821'], ['a', 'Lu par l\'IA'], ['h', 'opérations'], ['t', 'Par véhicule'], ['r', 'Consommation du mois'], ['p', 'E-mail en cas d']]) {
       await p.click(`[data-o="${o}"]`);
       await p.waitForSelector(`text=${texte}`);
       const sw = await p.evaluate(() => document.documentElement.scrollWidth);
       assert.ok(sw <= largeur, `onglet ${o} déborde à ${largeur}px (${sw})`);
     }
     if (largeur === 1280) {
+      await p.click('[data-o="t"]'); await p.waitForSelector('text=Kilométrage vers Odoo');
+      if (process.env.CAPTURE) await (await p.$('#km')).screenshot({ path: process.env.CAPTURE });
+      await p.click('[data-km="3"]');
+      await p.waitForSelector('text=/118.263 km envoyé dans Odoo/');
+      assert.deepEqual(appels.filter((x) => x[0] === 'adminKmRattrapage').map((x) => x[1]), [['3', 118263]]);
+      await p.click('#kmgo'); await p.waitForSelector('text=Kilométrage synchronisé');
       await p.click('[data-o="a"]'); await p.waitForSelector('text=Documents à valider (1)');
       assert.equal(await p.textContent('.cnt'), '2', 'pleins + documents à vérifier');
       await p.click('[data-dd="refuser"]'); await p.waitForSelector('text=Écris le motif');
