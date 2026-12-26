@@ -116,6 +116,21 @@ test('admin : rejet qui défait les effets et recalcule les alertes suivantes ; 
   assert.throws(() => g.adminAnnulerOperation(op(2).id, 'x'), /déjà annulée/);
 });
 
+test('corriger un ancien plein ne ramène pas le solde de la carte en arrière (Jumper, 26/12/2026)', () => {
+  const { g, plein, veh, op } = parc();
+  plein({ compteur: 115400, solde: 631 });
+  plein({ compteur: 115800, solde: 449, montant: 120 });
+  assert.equal(veh().solde, '449');
+  g.adminModifierOperation(op(0).id, { compteur: '115429' }, 'relu sur la photo');
+  assert.equal(op(0).compteur, '115429'); assert.equal(veh().solde, '449'); assert.equal(veh().compteur, '115800');
+  // Le dernier ticket, lui, met toujours le solde à jour.
+  g.adminModifierOperation(op(1).id, { solde_lu: '450' }, 'relu sur la photo');
+  assert.equal(veh().solde, '450');
+  // Une fois le dernier ticket annulé, le solde de l'ancien revient.
+  g.adminAnnulerOperation(op(1).id, 'doublon');
+  assert.equal(veh().solde, '631');
+});
+
 test('lecture IA : Gemini saturé (503) → Mistral tout de suite (plus de 2e essai depuis le 24/12/2026)', () => {
   const { g, c } = parc();
   g.props.GEMINI_KEY = 'g'; g.props.MISTRAL_KEY = 'm';
