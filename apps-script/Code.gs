@@ -221,6 +221,23 @@ var CONSIGNE_IA = 'Tu lis deux photos : 1) un ticket de station TotalEnergies (T
   'montant (TTC en dinars, nombre à 3 décimales), solde (solde restant de la carte, nombre), ' +
   'compteur (nombre entier lu sur le compteur). Mets null pour ce que tu ne lis pas avec certitude. N\'invente rien.';
 
+/** Chiffres lus à l'envoi, comparés à ceux tapés : un texte par écart. null si aucune IA n'a pu lire. */
+function relectureEnvoi_(ticket, compteur, p) {
+  var lu;
+  try { lu = ia_(CONSIGNE_IA, [ticket, compteur], SCHEMA_TICKET); } catch (e) { lu = null; }
+  if (!lu) return null;
+  var ecarts = [];
+  RELECTURE.forEach(function (c) {
+    var x = lu[c[0]];
+    if (x == null || x === '' || isNaN(+x)) return;
+    if (Math.abs(+x - p[c[0]]) > c[2]) ecarts.push('Relecture IA à l\'envoi : ' + c[1] + ' lu ' + String(+x).replace('.', ',') + ', tapé ' + String(p[c[0]]).replace('.', ','));
+  });
+  lu.relu_a_l_envoi = true;
+  return { lu: lu, ecarts: ecarts };
+}
+/** Champ, libellé, écart toléré. */
+var RELECTURE = [['montant', 'montant', 0.05], ['litres', 'litres', 0.05], ['prix', 'prix au litre', 0.001], ['compteur', 'compteur', 1]];
+
 function lire_(q) {
   session_(q);
   if (!photoValide_(q.ticket)) throw new Error('Photo du ticket manquante');
@@ -419,6 +436,12 @@ function enregistrer_(q) {
   }
   var alertes = controles(p, infoVehicule_(v), ver.precs, auj);
   var ia = q.ia || {};
+  // Plein envoyé sans lecture (bouton jamais touché, pas de réseau à la station) : le serveur lit le ticket quand même
+  // et signale tout chiffre tapé qui ne correspond pas (plein du chariot du 30/12/2026, saisi à la main).
+  if (p.type === 'Carburant' && !Object.keys(ia).length) {
+    var relu = relectureEnvoi_(q.ticket, q.compteurPhoto, p);
+    if (relu) { ia = relu.lu; alertes = alertes.concat(relu.ecarts); }
+  }
   var corrige = ['litres', 'prix', 'montant', 'compteur'].some(function (k) { return ia[k] != null && +ia[k] !== p[k]; });
 
   var dossier = sousDossier_(mois), id = Utilities.getUuid().slice(0, 8);
@@ -737,7 +760,7 @@ function mailOperation_(c, v, p, statut, alertes, ia, pieces, src) {
   if (p.type === 'Vidange') lignes.push(['Prochaine vidange', (p.compteur + (+v.vid_intervalle || 0)) + u]);
   var ph = texteSources_(src);
   if (ph) lignes.push(['Photos', ph]);
-  lignes.push(['Lecture IA', ia && Object.keys(ia).length ? 'oui' : 'non, saisie à la main'], ['Statut', statut]);
+  lignes.push(['Lecture IA', !ia || !Object.keys(ia).length ? 'non, saisie à la main' : ia.relu_a_l_envoi ? 'saisie à la main, relue par l\'IA à l\'envoi' : 'oui'], ['Statut', statut]);
   mailAction_(c, v, (p.type === 'Carburant' ? 'Plein ' : p.type === 'Vidange' ? 'Vidange ' : 'Autre achat ') + p.montant.toFixed(3) + ' DT' + (alertes.length ? ' · À vérifier' : ''),
     lignes, pieces, true, alertes.length ? '<p style="color:#c63c3c;font-family:Arial,sans-serif"><b>À vérifier :</b><br>' + alertes.map(esc_).join('<br>') + '</p>' : '');
 }

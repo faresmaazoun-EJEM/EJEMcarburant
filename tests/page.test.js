@@ -81,8 +81,8 @@ test('connexion, accueil, plein lu par l\'IA, envoi, historique, sur téléphone
     await p.waitForSelector('.shot.done');
     await p.setInputFiles('[data-shot="compteur"]', { name: 'c.png', mimeType: 'image/png', buffer: photoPng });
     await p.waitForFunction(() => document.querySelectorAll('.shot.done').length === 2);
-    await p.click('#lire');
-    await p.waitForSelector('text=Lu par l\'IA');
+    await p.waitForSelector('text=Lu par l\'IA'); // lecture lancée seule (30/12/2026)
+    await p.waitForFunction(() => !document.querySelector('.wait'));
     assert.equal(await p.inputValue('[data-v="montant"]'), '134.946');
     await p.fill('[data-v="montant"]', '124946');
     assert.equal(await p.textContent('[data-n="montant"]'), '= 124 946');
