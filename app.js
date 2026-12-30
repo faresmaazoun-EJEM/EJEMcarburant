@@ -173,7 +173,7 @@
     const corr = pb.filter((e) => e.propose != null);
     cadre('p', `${s.id ? '<div class="alert warn">Correction d\'un ticket déjà envoyé : il repassera « à vérifier ».</div>' : ''}<div class="seg">${['Carburant', 'Autre', 'Vidange'].map((x) => `<button data-ty="${x}" class="${x === t ? 'on' : ''}">${x === 'Autre' ? 'Autre achat' : x}</button>`).join('')}</div>
       ${shot('ticket', photo1)}${shot('compteur', 'Photo du compteur')}
-      <button class="btn sec" id="lire" ${s.ticket ? '' : 'disabled'}>Lire les photos automatiquement</button>
+      <button class="btn sec" id="lire" ${s.ticket ? '' : 'disabled'}>${s.ia ? 'Relire les photos' : 'Lire les photos automatiquement'}</button>
       <div class="c" style="margin-top:12px"><h3>${s.ia ? 'Lu par l\'IA : vérifie et corrige si besoin' : 'Chiffres du ticket'}</h3><div class="f">${champs().map(([k, l, m]) => `<label style="${(k === 'date' && t !== 'Carburant') || k === 'station' ? 'grid-column:1/-1' : ''}">${l}<input data-v="${k}" ${m === 'date' || m === 'time' ? `type="${m}"` : `inputmode="${m}"`} class="${s.ia && s.ia[k] != null ? 'ia' : ''}" value="${esc(s.valeurs[k] ?? '')}">${m === 'decimal' || m === 'numeric' ? `<small data-n="${k}">${lu(s.valeurs[k])}</small>` : ''}</label>`).join('')}</div></div>
       ${pb.map((e) => `<div class="alert bad">${esc(e.texte)}</div>`).join('')}${corr.length ? '<button class="btn sec" id="corr">Appliquer les corrections proposées</button>' : ''}
       <div class="err">${esc(msg)}</div>
@@ -182,12 +182,27 @@
     if (corr.length) document.getElementById('corr').onclick = () => { corr.forEach((e) => { s.valeurs[e.champ] = String(e.propose); }); formulaire(); };
     if (s.id) document.getElementById('abandon').onclick = () => historique(s.mois);
     A.querySelectorAll('[data-ty]').forEach((b) => b.onclick = () => { s.type = b.dataset.ty; formulaire(); });
-    const prendre = async (k, f, src) => { s[k] = await compresser(f); s.src[k] = src; s.emp[k] = await empreinte(f); formulaire(); };
+    // Les deux photos prises : la lecture part toute seule (plein du chariot du 30/12/2026, bouton « Lire » jamais touché).
+    const prendre = async (k, f, src) => { s[k] = await compresser(f); s.src[k] = src; s.emp[k] = await empreinte(f); formulaire(); lireAuto(); };
     A.querySelectorAll('[data-shot]').forEach((i) => i.onchange = () => { if (i.files[0]) prendre(i.dataset.shot, i.files[0], 'Photo'); });
     A.querySelectorAll('[data-gal]').forEach((i) => i.onchange = () => { if (i.files[0]) prendre(i.dataset.gal, i.files[0], 'Galerie'); });
     const g = document.getElementById('garder'); if (g) g.onclick = () => mettreEnAttente(true);
     A.querySelectorAll('[data-v]').forEach((i) => i.oninput = () => { s.valeurs[i.dataset.v] = i.value; const n = A.querySelector(`[data-n="${i.dataset.v}"]`); if (n) n.textContent = lu(i.value); });
-    document.getElementById('lire').onclick = async () => {
+    document.getElementById('lire').onclick = () => lire(false);
+    document.getElementById('env').onclick = envoyer;
+  }
+  /** Lecture lancée seule quand le ticket et le compteur sont photographiés (pas en correction, pas sans réseau, une fois par paire de photos). */
+  function lireAuto() {
+    const s = saisie, cle = (s.emp.ticket || '') + '|' + (s.emp.compteur || '');
+    if (s.id || !s.ticket || !s.compteur || !navigator.onLine || s.luPour === cle) return;
+    s.luPour = cle;
+    lire(true);
+  }
+  /** Lit les photos. En lecture automatique, ce que le chauffeur a déjà tapé n'est pas remplacé. */
+  async function lire(auto) {
+    const s = saisie, avant = s.ia || {};
+    if (s.enLecture) return;
+    s.enLecture = true;
       try {
         // Au-delà de 30 s (IA saturée, panne du 24/12/2026), on rend la main au chauffeur : la réponse tardive est ignorée.
         const r = await attendre('Lecture des photos…', () => Promise.race([
@@ -196,11 +211,15 @@
         ]));
         s.ia = r.lu;
         if (r.lu.heure != null) { const h = /^(\d{1,2})[:hH.](\d{2})/.exec(String(r.lu.heure)); r.lu.heure = h ? h[1].padStart(2, '0') + ':' + h[2] : null; }
-        Object.keys(r.lu).forEach((k) => { if (r.lu[k] != null && r.lu[k] !== '') s.valeurs[k] = String(r.lu[k]); });
-        formulaire();
-      } catch (e) { formulaire(e.horsLigne ? 'Pas de réseau : saisis les chiffres à la main, ou garde le plein pour plus tard.' : e.message); }
-    };
-    document.getElementById('env').onclick = envoyer;
+        Object.keys(r.lu).forEach((k) => {
+          if (r.lu[k] == null || r.lu[k] === '') return;
+          const tape = String(s.valeurs[k] ?? '').trim();
+          if (auto && tape && !(k === 'date' && !avant.date) && tape !== String(avant[k] ?? '')) return;
+          s.valeurs[k] = String(r.lu[k]);
+        });
+        if (saisie === s) formulaire();
+      } catch (e) { if (saisie === s) formulaire(e.horsLigne ? 'Pas de réseau : saisis les chiffres à la main, ou garde le plein pour plus tard.' : e.message); }
+      finally { s.enLecture = false; }
   }
   /** Contrôle d'abord (chiffres impossibles, doublon), puis envoi ou correction. */
   async function envoyer(remplace) {

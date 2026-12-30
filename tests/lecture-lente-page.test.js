@@ -42,9 +42,8 @@ test('lecture trop longue : message après le délai, saisie à la main possible
     await p.setInputFiles('[data-shot="ticket"]', { name: 't.png', mimeType: 'image/png', buffer: photoPng });
     await p.waitForSelector('.shot.done');
     await p.setInputFiles('[data-shot="compteur"]', { name: 'c.png', mimeType: 'image/png', buffer: photoPng });
+    const t0 = Date.now(); // depuis le 30/12/2026, la lecture part seule après la 2e photo
     await p.waitForFunction(() => document.querySelectorAll('.shot.done').length === 2);
-    const t0 = Date.now();
-    await p.click('#lire');
     await p.waitForSelector('text=Lecture trop longue');
     assert.ok(Date.now() - t0 < 1900, 'la main est rendue avant la réponse du serveur');
     assert.equal(await p.locator('.wait').count(), 0, 'plus d\'écran d\'attente');
