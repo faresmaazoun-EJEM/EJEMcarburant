@@ -7,7 +7,7 @@ const path = require('path');
 const { chromium, devices } = require('playwright');
 
 const RACINE = path.join(__dirname, '..');
-const API = 'https://serveur.test/exec';
+const API = 'https://script.google.com/macros/s/ESSAI/exec';
 const ABO = '11111111-1111-4111-8111-111111111111';
 const ACCUEIL = {
   chauffeur: { prenom: 'Mohamed' },

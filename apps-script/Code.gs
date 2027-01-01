@@ -97,19 +97,86 @@ function definirPin_(email, pin) {
 /* ---------- Point d'entrée de la page chauffeur ---------- */
 
 function doPost(e) {
-  var r;
+  var r, q = null;
   try {
-    var q = JSON.parse(e.postData.contents);
+    q = JSON.parse(e.postData.contents);
     var actions = { visages: visages_, connexion_visage: connexionVisage_, accueil: accueil_, lire: lire_, controler: controler_, enregistrer: enregistrer_, modifier: modifier_,
       annuler: annuler_, historique: historique_, documents: documents_, lireDocument: lireDocument_, envoyerDocument: envoyerDocument_,
       problemes: problemes_, signaler: signaler_, reparer: reparer_, annulerProbleme: annulerProbleme_, push: push_, notifs: notifs_ };
     if (!actions[q.action]) throw new Error('Action inconnue');
-    r = actions[q.action](q);
+    r = unSeulEnvoi_(q, actions[q.action]);
     r.ok = true;
   } catch (err) {
+    if (technique_(err)) alerte_('panne pendant « ' + String(q && q.action || 'appel').slice(0, 40) + ' »', err);
     r = { ok: false, erreur: String(err.message || err) };
   }
   return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * Le téléphone qui n'a pas eu la réponse (réseau coupé, Google trop lent) renvoie la même demande avec le même numéro :
+ * il reçoit la première réponse, rien n'est fait deux fois. Gardé 6 h. « ENCOURS » : la première est encore en train de se faire.
+ */
+function unSeulEnvoi_(q, faire) {
+  if (!/^[\w-]{16,80}$/.test(String(q.envoi_id || ''))) return faire(q);
+  var c = CacheService.getScriptCache(), k = 'envoi:' + hash_(String(q.jeton || ''), q.action + q.envoi_id), deja = c.get(k);
+  if (deja === 'encours') throw new Error('ENCOURS');
+  if (deja) return JSON.parse(deja);
+  c.put(k, 'encours', 360);   // une exécution Google dure 6 minutes au plus
+  var r;
+  try { r = faire(q); } catch (e) { c.remove(k); throw e; }
+  try { c.put(k, JSON.stringify(r), 21600); } catch (e) { c.remove(k); }
+  return r;
+}
+
+/* ---------- Pannes : prévenir le bureau sans gêner le chauffeur ---------- */
+
+/** Panne (programme ou service Google) et non simple message pour le chauffeur (« Code incorrect », « Date invalide »…). */
+function technique_(e) { return !!(e && e.name && e.name !== 'Error') || /^Exception|^Service |^Introuvable : /.test(String(e && e.message || e)); }
+/** Un e-mail au bureau par panne et par heure au plus, et une ligne au Journal. Ne fait jamais échouer l'action. */
+function alerte_(quoi, erreur) {
+  var t = String(erreur && erreur.message || erreur).slice(0, 400);
+  journal_('auto', quoi, t);
+  try {
+    var c = CacheService.getScriptCache(), k = 'alerte:' + hash_('alerte', quoi);
+    if (c.get(k)) return;
+    c.put(k, '1', 3600);
+    MailApp.sendEmail({ to: params_().email_notif || PARAMS_DEFAUT.email_notif, name: 'EJEM Carburant', subject: '[Carburant] Panne : ' + quoi,
+      htmlBody: '<p>L\'application a rencontré une panne : <b>' + esc_(quoi) + '</b>.</p><p>' + esc_(t) + '</p><p style="color:#5d6470">E-mail automatique, un seul par heure pour la même panne. Le détail reste dans l\'onglet Journal du registre.</p>' });
+  } catch (e) { journal_('auto', 'alerte non envoyée', String(e.message || e)); }
+}
+/** E-mail qui ne doit pas faire croire à un échec : ce que le chauffeur a envoyé est déjà enregistré. Pièces refusées (trop lourdes) : il repart sans. */
+function envoyerMail_(m) {
+  try { MailApp.sendEmail(m); return true; } catch (e) {
+    if (m.attachments && m.attachments.length) try {
+      MailApp.sendEmail(Object.assign({}, m, { attachments: [], htmlBody: m.htmlBody + '<p><b>Pièces jointes non envoyées par e-mail :</b> elles sont dans l\'administration.</p>' }));
+      return true;
+    } catch (e2) { e = e2; }
+    alerte_('e-mail non envoyé (' + m.subject.slice(0, 80) + ')', e);
+    return false;
+  }
+}
+
+/* ---------- Copie de secours du registre ---------- */
+
+var COPIE_JOURS = 14, COPIE_MOIS = 12, COPIE_NOM = 'EJEM Carburant – copie ';
+/** Chaque matin : copie du registre dans un dossier privé. Gardées 14 jours, et la première de chaque mois 12 mois. */
+function copierRegistre_() {
+  var p = PropertiesService.getScriptProperties(), auj = aujourdhui_();
+  if (p.getProperty('COPIE_LE') === auj) return;
+  var id = p.getProperty('COPIE_DOSSIER');
+  if (!id) { id = DriveApp.createFolder('EJEM Carburant – Copies (privé)').getId(); p.setProperty('COPIE_DOSSIER', id); }
+  var d = DriveApp.getFolderById(id), l = d.getFiles(), copies = [];
+  DriveApp.getFileById(idRegistre_()).makeCopy(COPIE_NOM + auj, d);
+  p.setProperty('COPIE_LE', auj);
+  while (l.hasNext()) { var f = l.next(), n = String(f.getName()), j = n.slice(COPIE_NOM.length); if (n.indexOf(COPIE_NOM) === 0 && /^\d{4}-\d{2}-\d{2}$/.test(j)) copies.push({ f: f, j: j }); }
+  var aJeter = copiesAJeter_(copies.map(function (x) { return x.j; }), auj);
+  copies.forEach(function (x) { if (aJeter.indexOf(x.j) >= 0) x.f.setTrashed(true); });
+}
+function copiesAJeter_(jrs, auj) {
+  var premiers = {};
+  jrs.slice().sort().forEach(function (j) { if (!premiers[j.slice(0, 7)]) premiers[j.slice(0, 7)] = j; });
+  return jrs.filter(function (j) { return jours(j, auj) > (premiers[j.slice(0, 7)] === j ? COPIE_MOIS * 31 : COPIE_JOURS); });
 }
 
 /** Ouvre l'administration (réservée aux comptes ejem.tn, voir Admin.gs). */
@@ -183,7 +250,8 @@ function accueil_(q) {
   var obj = +v.objectif, budget = +v.solde_desire;
   var docs = docsChauffeur_(s.c, v);
   // La photo du véhicule pèse plus que tout le reste de l'accueil : elle n'est renvoyée que si le téléphone n'a pas déjà cette version.
-  var pv = versionPhoto_(v.photo_id), photo = pv && String(q.photo || '') === pv ? null : photo_(v.photo_id);
+  var pv = versionPhoto_(v.photo_id), photo = null;
+  if (pv && String(q.photo || '') !== pv) { photo = photoOuRien_(v.photo_id); if (!photo) pv = ''; }   // photo effacée de Drive : l'accueil s'ouvre sans elle
   var hist = [];
   for (var i = 5, m = mois; i >= 0; i--) { hist.unshift({ mois: m, conso: statsMois_(pleins, m).conso }); m = moisPrecedent_(m); }
   return {
@@ -384,6 +452,10 @@ function dejaEnvoye_(p, emp, sauf) {
     return p.solde_lu !== '' && String(r.solde_lu) !== '' && Math.abs(+r.solde_lu - p.solde_lu) < 0.0005;
   })[0] || null;
 }
+function memeEnvoi_(r, p, emp, s) {
+  return !!emp.ticket && lireJson_(r.empreintes).ticket === emp.ticket && norm_(r.chauffeur_email) === norm_(s.c.email) && String(r.vehicule_id) === String(s.v.id) &&
+    r.type === p.type && fmt_(r.date) === p.date && +r.compteur === p.compteur && Math.abs((+r.montant || 0) - p.montant) < 0.0005;
+}
 function refusDejaEnvoye_(r) {
   throw new Error('Ce ticket a déjà été envoyé (' + fmt_(r.date) + ', ' + (+r.montant).toFixed(3) + ' DT). Pour le corriger, passe par Historique › Modifier.');
 }
@@ -418,9 +490,10 @@ function enregistrer_(q) {
   if (!q.ticket || !q.compteurPhoto) throw new Error('Les deux photos sont obligatoires');
   var mois = moisDe(p.date);
   if (moisVerrouille(mois, auj, moisClos_())) throw new Error('Le mois ' + mois + ' est verrouillé : envoie ce ticket à l\'administrateur');
-  var ver = verifierOp_(p, v, null), emp = empreintes_(q.empreintes), src = sources_(q.sources);
+  var ver = verifierOp_(p, v, null), emp = empreintes_(q.empreintes), src = sources_(q.sources), deja = dejaEnvoye_(p, emp, null);
+  // Le même plein, des mêmes photos, renvoyé parce que la réponse n'était pas arrivée : il est bien enregistré, on le dit au lieu de le refuser.
+  if (deja && q.envoi_id && memeEnvoi_(deja, p, emp, s)) return { statut: deja.statut, alertes: String(deja.alertes || '').split(' | ').filter(String), deja: true };
   if (ver.problemes.length) throw new Error(ver.problemes.map(function (e) { return e.texte; }).join(' · '));
-  var deja = dejaEnvoye_(p, emp, null);
   if (deja) refusDejaEnvoye_(deja);
   if (ver.doublon) {
     if (q.remplace !== ver.doublon.id) throw new Error('DOUBLON');
@@ -736,7 +809,7 @@ function mailAction_(c, v, action, lignes, pieces, copie, rouge) {
   if (v) tete.push(['Véhicule', v.nom + ' · ' + v.immat]);
   var html = '<table cellpadding="4" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px">' +
     tete.concat(lignes).map(function (l) { return '<tr><td style="color:#5d6470">' + esc_(l[0]) + '</td><td><b>' + esc_(l[1]) + '</b></td></tr>'; }).join('') + '</table>' + (rouge || '');
-  MailApp.sendEmail({ to: params_().email_notif, cc: copie ? c.email : '', name: 'EJEM Carburant', attachments: pieces, htmlBody: html,
+  return envoyerMail_({ to: params_().email_notif, cc: copie ? c.email : '', name: 'EJEM Carburant', attachments: pieces, htmlBody: html,
     subject: '[Carburant] ' + (v ? v.nom + ' ' + v.immat : 'Connexion') + ' · ' + action + ' · ' + c.prenom });
 }
 
@@ -767,17 +840,20 @@ function texteSources_(src) {
 
 /** Déclencheur quotidien (7 h) : vidanges et documents qui arrivent à échéance, un seul e-mail par seuil. */
 function alertesQuotidiennes() {
-  try { nettoyerSessions_(); } catch (e) { journal_('auto', 'nettoyage des sessions en échec', String(e.message || e)); }
-  try { repriseQuotidienne_(); } catch (e) { journal_('auto', 'reprise Odoo en échec', String(e.message || e)); }
-  try { rappelsProblemes_(); } catch (e) { journal_('auto', 'rappels problèmes en échec', String(e.message || e)); }
-  clotureQuotidienne_();
-  try { kilometrageDuDimanche_(); } catch (e) { journal_('auto', 'kilométrage vers Odoo en échec', String(e.message || e)); }
-  var auj = aujourdhui_(), props = PropertiesService.getScriptProperties(), msgs = [], perso = {};
+  // Chaque étape est indépendante : une panne n'empêche pas les suivantes, et le bureau est prévenu par e-mail.
+  [['copie du registre', copierRegistre_], ['nettoyage des sessions', nettoyerSessions_], ['reprise Odoo', repriseQuotidienne_], ['rappels des problèmes', rappelsProblemes_],
+    ['clôture du mois', clotureQuotidienne_], ['kilométrage vers Odoo', kilometrageDuDimanche_], ['échéances des documents et des vidanges', echeances_]].forEach(function (x) {
+    try { x[1](); } catch (e) { alerte_(x[0] + ' en échec', e); }
+  });
+}
+/** Vidanges et documents qui arrivent à échéance. Une alerte n'est notée « envoyée » qu'une fois l'e-mail parti : sinon elle repart demain. */
+function echeances_() {
+  var auj = aujourdhui_(), props = PropertiesService.getScriptProperties(), msgs = [], cles = [], perso = {};
   var actifs = lire_onglet_('Chauffeurs').filter(function (c) { return c.statut === 'Actif'; });
   // Échéance d'un document : une ligne pour l'admin et une pour le chauffeur concerné (décision de Fares).
   function echeance(cle, texte, email) {
     if (props.getProperty(cle)) return;
-    props.setProperty(cle, auj); msgs.push(texte);
+    cles.push(cle); msgs.push(texte);
     if (email) (perso[email] = perso[email] || []).push(texte);
   }
   actifs.forEach(function (c) {
@@ -790,7 +866,7 @@ function alertesQuotidiennes() {
     var vd = etatVidange(v);
     if (vd.etat !== 'ok') {
       var cle = 'vid:' + v.id + ':' + v.vid_compteur + ':' + vd.etat;
-      if (!props.getProperty(cle)) { props.setProperty(cle, auj); msgs.push(v.nom + ' ' + v.immat + ' : vidange ' + (vd.reste < 0 ? 'dépassée de ' + (-vd.reste) : 'dans ' + vd.reste) + (v.unite === 'h' ? ' h' : ' km')); }
+      if (!props.getProperty(cle)) { cles.push(cle); msgs.push(v.nom + ' ' + v.immat + ' : vidange ' + (vd.reste < 0 ? 'dépassée de ' + (-vd.reste) : 'dans ' + vd.reste) + (v.unite === 'h' ? ' h' : ' km')); }
     }
     docsApplicables_(v).filter(function (d) { return !d.permis; }).forEach(function (d) {
       if (!v[d.champ]) return;
@@ -799,13 +875,23 @@ function alertesQuotidiennes() {
         v.nom + ' ' + v.immat + ' : ' + d.nom + (j < 0 ? ' échue depuis ' + (-j) + ' j' : ' expire dans ' + j + ' j') + ' (' + fmt_(v[d.champ]) + ')', conducteur && conducteur.email);
     });
   });
-  if (msgs.length) MailApp.sendEmail({ to: params_().email_notif, name: 'EJEM Carburant', subject: '[Carburant] Échéances : ' + msgs.length + ' alerte(s)', htmlBody: '<p>' + msgs.map(esc_).join('<br>') + '</p>' });
-  Object.keys(perso).forEach(function (email) {
-    MailApp.sendEmail({ to: email, name: 'EJEM Carburant', subject: '[Carburant] Rappel : document à renouveler',
-      htmlBody: '<p>Bonjour,</p><p>' + perso[email].map(esc_).join('<br>') + '</p><p>Envoie le nouveau document dans l\'onglet Documents de l\'application EJEM Carburant.</p>' });
-    // Même rappel en notification sur son téléphone (choix de Fares, 20/12/2026).
-    pushRappel_(email, 'Document à renouveler : ' + perso[email].join(' ; ') + '. Envoie le nouveau document dans l\'onglet Documents.');
+  // Chauffeurs à qui l'e-mail d'hier n'a pas pu partir.
+  var retard = lireJson_(props.getProperty('ECHEANCES_A_RENVOYER'));
+  if (msgs.length) {
+    if (!envoyerMail_({ to: params_().email_notif, name: 'EJEM Carburant', subject: '[Carburant] Échéances : ' + msgs.length + ' alerte(s)', htmlBody: '<p>' + msgs.map(esc_).join('<br>') + '</p>' })) return;
+    cles.forEach(function (k) { props.setProperty(k, auj); });
+  }
+  Object.keys(retard).forEach(function (email) {
+    if (actifs.some(function (c) { return c.email === email; })) perso[email] = retard[email].concat(perso[email] || []);
   });
+  var rate = {};
+  Object.keys(perso).forEach(function (email) {
+    if (!envoyerMail_({ to: email, name: 'EJEM Carburant', subject: '[Carburant] Rappel : document à renouveler',
+      htmlBody: '<p>Bonjour,</p><p>' + perso[email].map(esc_).join('<br>') + '</p><p>Envoie le nouveau document dans l\'onglet Documents de l\'application EJEM Carburant.</p>' })) rate[email] = perso[email];
+    // Même rappel en notification sur son téléphone (choix de Fares, 20/12/2026).
+    if (!retard[email]) pushRappel_(email, 'Document à renouveler : ' + perso[email].join(' ; ') + '. Envoie le nouveau document dans l\'onglet Documents.');
+  });
+  if (Object.keys(rate).length || Object.keys(retard).length) props.setProperty('ECHEANCES_A_RENVOYER', JSON.stringify(rate));
 }
 
 /* ---------- Accès au registre ---------- */
@@ -860,21 +946,28 @@ function ajouter_(nom, o) {
     ONGLETS[nom].forEach(function (k) { if (t.indexOf(k) < 0) { t.push(k); f.getRange(1, t.length).setNumberFormat('@').setValue(k); } });
     var l = t.map(function (k) { return o[k] === undefined ? '' : String(o[k]); });
     f.getRange(f.getLastRow() + 1, 1, 1, l.length).setNumberFormat('@').setValues([l]);
+    SpreadsheetApp.flush();   // écrit pour de bon avant de laisser la place : sinon deux ajouts au même moment visent la même ligne
   } finally { oublier_(nom); verrou.releaseLock(); }
 }
+/** Lecture puis écriture d'un onglet sans qu'un autre appel y ajoute une ligne entre les deux. */
+function seul_(faire) { var v = LockService.getScriptLock(); v.waitLock(20000); try { return faire(); } finally { SpreadsheetApp.flush(); v.releaseLock(); } }
 /** Ferme toutes les sessions d'un chauffeur (nouveau PIN). */
 function fermerSessions_(email) {
-  var f = feuille_('Sessions'), d = f.getDataRange().getValues(), t = d[0] || [], ie = t.indexOf('email'), ix = t.indexOf('expire');
-  for (var i = 1; i < d.length; i++) if (String(d[i][ie]) === email) f.getRange(i + 1, ix + 1).setNumberFormat('@').setValue(new Date(0).toISOString());
+  seul_(function () {
+    var f = feuille_('Sessions'), d = f.getDataRange().getValues(), t = d[0] || [], ie = t.indexOf('email'), ix = t.indexOf('expire');
+    for (var i = 1; i < d.length; i++) if (String(d[i][ie]) === email) f.getRange(i + 1, ix + 1).setNumberFormat('@').setValue(new Date(0).toISOString());
+  });
   oublier_('Sessions');
 }
-/** Chaque nuit : les sessions expirées sont effacées (l'onglet ne grossit plus). */
+/** Chaque nuit : les sessions expirées sont effacées (l'onglet ne grossit plus). Une seule écriture : une coupure ne déconnecte personne. */
 function nettoyerSessions_() {
-  var f = feuille_('Sessions'), d = f.getDataRange().getValues(), t = d.shift() || [], ix = t.indexOf('expire'), n = new Date();
-  var garder = d.filter(function (l) { return l[ix] && new Date(l[ix]) > n; });
-  if (garder.length === d.length) return;
-  if (d.length) f.getRange(2, 1, d.length, t.length).clearContent();
-  if (garder.length) f.getRange(2, 1, garder.length, t.length).setNumberFormat('@').setValues(garder.map(function (l) { return l.map(String); }));
+  seul_(function () {
+    var f = feuille_('Sessions'), d = f.getDataRange().getValues(), t = d.shift() || [], ix = t.indexOf('expire'), n = new Date();
+    var garder = d.filter(function (l) { return l[ix] && new Date(l[ix]) > n; }).map(function (l) { return l.map(String); });
+    if (garder.length === d.length) return;
+    while (garder.length < d.length) garder.push(t.map(function () { return ''; }));
+    f.getRange(2, 1, d.length, t.length).setNumberFormat('@').setValues(garder);
+  });
   oublier_('Sessions');
 }
 function majLigne_(nom, col, val, champs) {
@@ -905,10 +998,13 @@ function pleinsVehicule_(id) {
     .map(function (r) { r.mois = fmt_(r.mois).slice(0, 7); r.date = fmt_(r.date); r.unite = v.unite; return r; });
 }
 function params_() { var o = {}; try { lire_onglet_('Parametres').forEach(function (r) { o[r.cle] = String(r.valeur); }); } catch (e) { } return o; }
+/** Une seule écriture, sans rien effacer avant : une coupure ne peut pas laisser les réglages vides. */
 function ecrireParams_(p) {
-  var f = feuille_('Parametres'); f.getRange(2, 1, Math.max(1, f.getLastRow()), 2).clearContent();
-  var l = Object.keys(p).map(function (k) { return [k, p[k]]; });
-  f.getRange(2, 1, l.length, 2).setNumberFormat('@').setValues(l.map(function (x) { return [x[0], String(x[1])]; }));
+  seul_(function () {
+    var f = feuille_('Parametres'), l = Object.keys(p).map(function (k) { return [k, String(p[k])]; }), n = Math.max(l.length, f.getLastRow() - 1);
+    while (l.length < n) l.push(['', '']);
+    f.getRange(2, 1, n, 2).setNumberFormat('@').setValues(l);
+  });
   oublier_('Parametres');
 }
 /** Prix au litre Total en vigueur (paramètre prix_connus, séparés par ; ), à changer dans l'admin quand l'État change les prix. */
@@ -1090,9 +1186,10 @@ function rappelsProblemes_() {
     var v = trouver_('Vehicules', 'id', String(r.vehicule_id)), c = trouver_('Chauffeurs', 'email', String(r.chauffeur_email));
     if (!v) return;
     var n = (+r.rappels || 0) + 1;
-    mailProbleme_(r, v, c, 'RAPPEL ' + n + ' · retard ' + retard + ' j',
+    var parti = mailProbleme_(r, v, c, 'RAPPEL ' + n + ' · retard ' + retard + ' j',
       '<p style="color:#c63c3c;font-weight:bold">Ce problème n\'est toujours pas réparé. Ce rappel repart chaque semaine jusqu\'à la clôture (« Réparation effectuée » ou annulation par le chauffeur).</p>',
       [['Problèmes', listeTexte_(r.problemes).join(', ')], ['Signalé le', fmtJour_(fmt_(r.signale_le))], ['À réparer avant le', fmtJour_(fmt_(r.echeance))], ['Rappel n°', n]], []);
+    if (!parti) return;   // pas noté comme fait : le rappel repart demain
     majLigne_('Problemes', 'id', r.id, { rappels: n, dernier_rappel: auj });
     if (c) pushRappel_(c.email, 'Réparation en retard de ' + retard + ' j sur ' + v.nom + ' (' + listeTexte_(r.problemes).join(', ') + '). Appuie sur « Réparation effectuée » quand c\'est fait.');
     journal_('auto', 'rappel problème', r.id + ' n°' + n);
@@ -1105,7 +1202,7 @@ function mailProbleme_(r, v, c, etiquette, avant, lignes, pieces) {
   var tete = [['Véhicule', v.nom + ' · ' + v.immat], ['Chauffeur', nom + (c ? ' (' + c.email + ')' : '')], ['Signalé le', Utilities.formatDate(new Date(r.signale_le), TZ, 'dd/MM/yyyy à HH:mm')]];
   var html = (avant || '') + '<table cellpadding="4" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px">' +
     tete.concat(lignes).map(function (l) { return '<tr><td style="color:#5d6470">' + esc_(l[0]) + '</td><td><b>' + esc_(l[1]) + '</b></td></tr>'; }).join('') + '</table>';
-  MailApp.sendEmail({ to: params_().email_problemes || PARAMS_DEFAUT.email_problemes, cc: c ? c.email : '', name: 'EJEM Carburant', attachments: pieces, htmlBody: html,
+  return envoyerMail_({ to: params_().email_problemes || PARAMS_DEFAUT.email_problemes, cc: c ? c.email : '', name: 'EJEM Carburant', attachments: pieces, htmlBody: html,
     subject: '[' + etiquette + '] Problème sur ' + v.nom + ' ' + v.immat + ', signalé par ' + nom });
 }
 function fmtJour_(d) { return String(d).slice(0, 10).split('-').reverse().join('/'); }

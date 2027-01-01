@@ -41,13 +41,14 @@ function google(aujourdhui, extra) {
     getSheetByName: (n) => feuilles[n], insertSheet: (n) => (feuilles[n] = feuille(n)),
     getSheets: () => Object.values(feuilles), deleteSheet() {}
   };
-  const dossier = (id) => ({ getId: () => id, getFoldersByName: () => ({ hasNext: () => false }), createFolder: (n) => dossier(n),
+  const copies = [];
+  const dossier = (id) => ({ getId: () => id, getFiles: () => { const l = copies.filter((x) => !x.corbeille); let i = 0; return { hasNext: () => i < l.length, next: () => { const x = l[i++]; return { getName: () => x.nom, setTrashed: (t) => { x.corbeille = t; } }; } }; }, getFoldersByName: () => ({ hasNext: () => false }), createFolder: (n) => dossier(n),
     createFile: (b) => { const fid = 'F' + Object.keys(fichiers).length; fichiers[fid] = b; return { getId: () => fid, getBlob: () => b, getUrl: () => 'https://drive/' + fid }; } });
   const ctx = {
     console, JSON, Math, Date, String, Number, Object, Array, parseFloat, isNaN, Error,
-    SpreadsheetApp: { create: () => ss, openById: (id) => { compte.ouv++; return id === 'STOCK' ? { getSheetByName: () => ({ getDataRange: () => ({ getValues: () => ctx.stock.map((l) => l.slice()) }) }) } : ss; } },
+    SpreadsheetApp: { create: () => ss, flush() {}, openById: (id) => { compte.ouv++; return id === 'STOCK' ? { getSheetByName: () => ({ getDataRange: () => ({ getValues: () => ctx.stock.map((l) => l.slice()) }) }) } : ss; } },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => { compte.prop++; return props[k] || null; }, setProperty: (k, v) => { props[k] = v; } }) },
-    DriveApp: { createFolder: () => dossier('D'), getFolderById: () => dossier('D'), getFileById: (id) => { compte.drive++; return { getBlob: () => fichiers[id] }; } },
+    DriveApp: { createFolder: () => dossier('D'), getFolderById: () => dossier('D'), getFileById: (id) => { compte.drive++; if (ctx.driveEnPanne && id !== 'SS') throw Object.assign(new Error('Fichier introuvable'), { name: 'Exception' }); return { getBlob: () => fichiers[id], makeCopy: (nom) => { copies.push({ nom, corbeille: false }); } }; } },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     Utilities: {
       getUuid: () => crypto.randomUUID(), base64Decode: (s) => Buffer.from(s, 'base64'), base64Encode: (b) => Buffer.from(b).toString('base64'),
@@ -55,7 +56,7 @@ function google(aujourdhui, extra) {
       DigestAlgorithm: { SHA_256: 'sha256' }, computeDigest: (a, s) => crypto.createHash(a).update(s).digest(),
       formatDate: (d) => d.toISOString().slice(0, 10), sleep() {}
     },
-    MailApp: { sendEmail: (m) => mails.push(m) },
+    MailApp: { sendEmail: (m) => { if (ctx.mailEnPanne && ctx.mailEnPanne(m)) throw Object.assign(new Error('Quota e-mail dépassé'), { name: 'Exception' }); mails.push(m); } },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ t, setMimeType() { return this; } }) },
     ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: () => ({ timeBased: () => ({ atHour: () => ({ everyDays: () => ({ inTimezone: () => ({ create() {} }) }) }) }) }) },
     CacheService: { getScriptCache: () => cache },
@@ -92,7 +93,7 @@ function google(aujourdhui, extra) {
     const c = ctx.trouver_('Chauffeurs', 'email', ctx.norm_(email));
     return ctx.appel(Object.assign({ action: 'connexion_visage', id: c ? ctx.idVisage_(c) : '', pin }, plus));
   };
-  ctx.mails = mails; ctx.feuilles = feuilles; ctx.props = props; ctx.compte = compte; ctx.garde = garde; ctx.fichiers = fichiers;
+  ctx.copies = copies; ctx.mails = mails; ctx.feuilles = feuilles; ctx.props = props; ctx.compte = compte; ctx.garde = garde; ctx.fichiers = fichiers;
   return ctx;
 }
 
