@@ -13,7 +13,7 @@ function parc(auj = '2026-12-05') {
     carte: '0107', solde_desire: '500', vid_intervalle: '10000', compteur: '115000' });
   g.adminEnregistrerChauffeur({ email: 'riadh@ejem.tn', prenom: 'Riadh', nom: 'S', vehicule_id: id }, '');
   g.adminPin('riadh@ejem.tn', '1234');
-  const c = g.appel({ action: 'connexion', email: 'riadh@ejem.tn', pin: '1234' });
+  const c = g.entrer('riadh@ejem.tn', '1234');
   const val = (v) => Object.assign({ date: auj, litres: 40, prix: 2.205, montant: 88.2 }, v);
   const plein = (v, x) => g.appel(Object.assign({ action: 'enregistrer', jeton: c.jeton, type: 'Carburant', ticket: photo, compteurPhoto: photo, valeurs: val(v) }, x));
   const op = (i) => g.lire_onglet_('Pleins')[i];

@@ -9,7 +9,7 @@ function preparer(g) {
   g.ajouter_('Vehicules', { id: '7', nom: 'Citroën Jumper Fourgon', immat: '3270 TU 263', type: 'camion', unite: 'km', carburant: 'Diesel', annee_modele: '2025',
     compteur: '13472', reservoir: '90', objectif: '9', solde_desire: '1100', solde: '789', solde_date: '2026-12-11', statut: 'Actif' });
   g.ajouter_('Chauffeurs', { email: 'moheddine@ejem.tn', prenom: 'Moheddine', nom: 'Dhaouadi', vehicule_id: '7', statut: 'Actif' });
-  g.definirPin('moheddine@ejem.tn', '1234');
+  g.definirPin_('moheddine@ejem.tn', '1234');
 }
 const photo = Buffer.from('jpeg').toString('base64');
 const reponseGemini = (o) => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(o) }] } }] }) });
@@ -19,7 +19,7 @@ test('« Lire » avec la seule photo du ticket : aucune image vide envoyée, le 
   g.props.GEMINI_KEY = 'cle';
   const envoyes = [];
   g.reseau = (u, o) => { envoyes.push(JSON.parse(o.payload)); return reponseGemini({ montant: 158, prix: 2.205, litres: 71.66, compteur: null }); };
-  const c = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' });
+  const c = g.entrer('moheddine@ejem.tn', '1234');
   for (const absent of [undefined, null, '', 'null']) {
     const q = { action: 'lire', jeton: c.jeton, ticket: photo };
     if (absent !== undefined) q.compteur = absent;
@@ -42,7 +42,7 @@ test('Gemini saturé : Mistral en secours avec le modèle des paramètres, sans 
     if (u.includes('mistral')) { mistral = JSON.parse(o.payload); return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ choices: [{ message: { content: JSON.stringify({ montant: 158 }) } }] }) }; }
     return { getResponseCode: () => 503, getContentText: () => '{"error":{"code":503}}' };
   };
-  const c = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' });
+  const c = g.entrer('moheddine@ejem.tn', '1234');
   assert.equal(g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: null }).lu.montant, 158);
   assert.equal(mistral.model, 'mistral-medium-latest');
   const images = mistral.messages[0].content.filter((x) => x.type === 'image_url');
@@ -65,7 +65,7 @@ test('prix au litre inconnu chez Total : refusé avant l\'envoi ; 2,205 et 1,985
 
 test('serveur : contrôle avant envoi avec les prix des paramètres (modifiables par l\'admin)', () => {
   const g = google('2026-12-19'); preparer(g);
-  const c = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' });
+  const c = g.entrer('moheddine@ejem.tn', '1234');
   const val = (prix, litres, montant) => ({ date: '2026-12-19', litres, prix, montant, compteur: 14364, solde: 631 });
   let r = g.appel({ action: 'controler', jeton: c.jeton, type: 'Carburant', valeurs: val('2,05', 32.7, 67.035) });
   assert.equal(r.problemes.length, 1); assert.match(r.problemes[0].texte, /inconnu chez Total/);
@@ -90,7 +90,7 @@ test('Gemini en échec : pas de 2e essai, et pendant 15 min on passe directement
     appels.push(u.includes('mistral') ? 'M' : 'G');
     return u.includes('mistral') ? mistralOk({ montant: 130 }) : { getResponseCode: () => 503, getContentText: () => '{"error":{"code":503}}' };
   };
-  const c = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' });
+  const c = g.entrer('moheddine@ejem.tn', '1234');
   assert.equal(g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo }).lu.montant, 130);
   assert.deepEqual(appels, ['G', 'M'], 'un seul essai Gemini avant Mistral');
   assert.equal(g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo }).lu.montant, 130);
@@ -109,7 +109,7 @@ test('Gemini sans réponse (délai expiré) : mis en pause comme une surcharge',
   g.props.GEMINI_KEY = 'cle'; g.props.MISTRAL_KEY = 'cle-m';
   g.ajouterCode('heureTunis_ = function () { return 14; };');
   g.reseau = (u) => { if (u.includes('mistral')) return mistralOk({ montant: 130 }); throw new Error('Expiration du délai : ' + u); };
-  const c = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' });
+  const c = g.entrer('moheddine@ejem.tn', '1234');
   assert.equal(g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo }).lu.montant, 130);
   assert.ok(g.garde['ia:gemini_ko'], 'Gemini en pause');
 });
@@ -126,7 +126,7 @@ test('IA muette : 12 s au plus par moteur, puis Mistral, et le tout tient dans l
     if (u.includes('mistral')) { assert.equal(o.timeoutSeconds, 12); secondes += 3; return mistralOk({ montant: 130 }); }
     secondes += o.timeoutSeconds || 360; throw new Error('Expiration du délai : ' + u);
   };
-  const c = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' });
+  const c = g.entrer('moheddine@ejem.tn', '1234');
   assert.equal(g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo }).lu.montant, 130);
   assert.deepEqual(appels, ['G', 'M']);
   assert.ok(secondes <= 20, secondes + ' s');
@@ -144,7 +144,7 @@ test('De 5 h à 9 h : Mistral lit en premier, Gemini seulement si Mistral échou
     if (u.includes('mistral')) return mistralEnPanne ? { getResponseCode: () => 500, getContentText: () => 'panne' } : mistralOk({ montant: 130 });
     return reponseGemini({ montant: 131 });
   };
-  const c = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' });
+  const c = g.entrer('moheddine@ejem.tn', '1234');
   assert.equal(g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo }).lu.montant, 130);
   assert.deepEqual(appels, ['M']);
   mistralEnPanne = true;
@@ -174,7 +174,7 @@ function troisMoteurs(claude, mistral) {
     appels.push(qui); envois.push(o);
     return qui === 'C' ? claude(o) : qui === 'M' ? mistral(o) : reponseGemini({ montant: 132 });
   };
-  const c = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' });
+  const c = g.entrer('moheddine@ejem.tn', '1234');
   return { g, c, appels, envois, lire: () => g.appel({ action: 'lire', jeton: c.jeton, ticket: photo, compteur: photo }) };
 }
 const panne = (code) => () => ({ getResponseCode: () => code, getContentText: () => '{"error":{}}' });

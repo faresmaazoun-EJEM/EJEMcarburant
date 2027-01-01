@@ -87,6 +87,11 @@ function google(aujourdhui, extra) {
     if (process.env.PROFIL) fs.appendFileSync(process.env.PROFIL, JSON.stringify(Object.assign({ a: q.action, ok: r.ok }, ...Object.keys(compte).map((k) => ({ [k]: compte[k] - av[k] })))) + '\n');
     return r;
   };
+  /** Entrer dans l'appli comme sur le téléphone : le visage de ce chauffeur, puis son code. */
+  ctx.entrer = (email, pin, plus) => {
+    const c = ctx.trouver_('Chauffeurs', 'email', ctx.norm_(email));
+    return ctx.appel(Object.assign({ action: 'connexion_visage', id: c ? ctx.idVisage_(c) : '', pin }, plus));
+  };
   ctx.mails = mails; ctx.feuilles = feuilles; ctx.props = props; ctx.compte = compte; ctx.garde = garde; ctx.fichiers = fichiers;
   return ctx;
 }

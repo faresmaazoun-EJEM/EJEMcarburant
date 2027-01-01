@@ -14,7 +14,7 @@ function preparer(g) {
   g.ajouter_('Vehicules', { id: '7', nom: 'Citroën Jumper Fourgon', immat: '3270 TU 263', type: 'camion', unite: 'km', carburant: 'Diesel', annee_modele: '2025',
     compteur: '13472', reservoir: '90', objectif: '9', solde_desire: '1100', solde: '789', solde_date: '2026-12-11', statut: 'Actif' });
   g.ajouter_('Chauffeurs', { email: 'moheddine@ejem.tn', prenom: 'Moheddine', nom: 'Dhaouadi', vehicule_id: '7', statut: 'Actif' });
-  g.definirPin('moheddine@ejem.tn', '1234');
+  g.definirPin_('moheddine@ejem.tn', '1234');
 }
 const mistral = (o) => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ choices: [{ message: { content: JSON.stringify(o) } }] }) });
 const val = { date: '2026-12-30', litres: 47.37, prix: 2.205, montant: 104.451, compteur: 13900, solde: 600 };
@@ -24,7 +24,7 @@ test('serveur : plein sans lecture relu à l\'envoi, chiffres justes = Validé, 
   g.props.MISTRAL_KEY = 'cle-m';
   let n = 0;
   g.reseau = () => { n++; return mistral({ date: '2026-12-30', litres: 47.37, prix: 2.205, montant: 104.451, compteur: 13900, solde: 600 }); };
-  const c = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' });
+  const c = g.entrer('moheddine@ejem.tn', '1234');
   const e = g.appel({ action: 'enregistrer', jeton: c.jeton, type: 'Carburant', valeurs: val, ticket: photo, compteurPhoto: photo });
   assert.equal(e.ok, true, e.erreur); assert.equal(e.statut, 'Validé'); assert.deepEqual(e.alertes, []);
   assert.equal(n, 1);
@@ -37,7 +37,7 @@ test('serveur : montant tapé différent du ticket = À vérifier avec l\'écart
   const g = google('2026-12-30'); preparer(g);
   g.props.MISTRAL_KEY = 'cle-m';
   g.reseau = () => mistral({ litres: 47.37, prix: 2.205, montant: 140.451, compteur: 13900 });
-  const c = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' });
+  const c = g.entrer('moheddine@ejem.tn', '1234');
   const e = g.appel({ action: 'enregistrer', jeton: c.jeton, type: 'Carburant', valeurs: val, ticket: photo, compteurPhoto: photo });
   assert.equal(e.statut, 'À vérifier');
   assert.ok(e.alertes.some((a) => /Relecture IA à l'envoi : montant lu 140,451, tapé 104,451/.test(a)), e.alertes.join(' | '));
@@ -49,7 +49,7 @@ test('serveur : IA en panne à l\'envoi = plein enregistré quand même ; lectur
   g.props.MISTRAL_KEY = 'cle-m';
   let n = 0;
   g.reseau = () => { n++; return { getResponseCode: () => 503, getContentText: () => 'saturé' }; };
-  const c = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' });
+  const c = g.entrer('moheddine@ejem.tn', '1234');
   const e = g.appel({ action: 'enregistrer', jeton: c.jeton, type: 'Carburant', valeurs: val, ticket: photo, compteurPhoto: photo });
   assert.equal(e.ok, true, e.erreur); assert.equal(e.statut, 'Validé');
   const avant = n;
