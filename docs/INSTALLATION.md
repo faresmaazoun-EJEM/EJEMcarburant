@@ -107,3 +107,9 @@ Le fichier `push/onesignal/OneSignalSDKWorker.js` de ce dépôt est le service d
 - Chaque chauffeur a une entrée **Notifications** dans le menu du bas, avec une pastille rouge pour les non lus. Elle garde 3 mois de messages du bureau, de nouvelles versions et de ses propres rappels, **même s'il n'a pas activé les notifications**.
 - À chaque mise en ligne, mettre à jour `VERSION_APPLI` et `VERSION_NOTES` en haut de `Push.gs` (2-3 lignes simples, 300 caractères au plus). L'admin retrouve ce texte dans l'onglet **Messages**, le corrige si besoin et appuie sur **Annoncer à tous**. Rien ne part tout seul ; une version ne s'annonce qu'une fois.
 - Si OneSignal échoue ou si personne n'a activé, le message est quand même gardé dans la page Notifications ; l'admin voit « dans la page seulement ».
+
+### Copies de secours et pannes (v4.17)
+
+- Chaque matin à 7 h, le registre est copié dans le dossier Drive « EJEM Carburant – Copies (privé) » : 14 jours, et la première copie de chaque mois 12 mois. Pour revenir en arrière : ouvrir la copie du jour voulu, et recopier l'onglet abîmé dans le registre.
+- Une panne (Google, programme, e-mail refusé) est écrite dans l'onglet Journal et envoyée à l'adresse des notifications, une fois par heure au plus.
+- Ajouter un site extérieur (image, script) à la page du chauffeur demande de l'ajouter aussi à la ligne `Content-Security-Policy` d'`index.html`.

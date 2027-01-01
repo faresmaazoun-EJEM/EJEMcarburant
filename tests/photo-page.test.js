@@ -7,7 +7,7 @@ const path = require('path');
 const { chromium } = require('playwright');
 
 const RACINE = path.join(__dirname, '..');
-const API = 'https://serveur.test/exec';
+const API = 'https://script.google.com/macros/s/ESSAI/exec';
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const P1 = 'data:image/png;base64,' + PNG, P2 = P1 + '#2';
 const ACCUEIL = {
@@ -44,7 +44,7 @@ test('la photo du véhicule reste sur le téléphone et n\'est redemandée que s
     else { v.photo_v = serveur.version; v.photo = serveur.version && q.photo === serveur.version ? null : serveur.photo; }
     r.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, ...ACCUEIL, vehicule: v }) });
   });
-  const ouvrir = async () => { await p.goto(`http://localhost:${srv.address().port}/`); await p.waitForSelector('text=Bonjour Nidhal'); };
+  const ouvrir = async () => { await p.goto(`http://localhost:${srv.address().port}/`); await p.waitForSelector('text=Bonjour Nidhal'); await p.waitForSelector('#perime', { state: 'detached' }); };
   const image = () => p.locator('.c.photo img');
   const gardee = () => p.evaluate(() => JSON.parse(localStorage.getItem('photo') || 'null'));
   try {

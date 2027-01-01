@@ -92,7 +92,7 @@ test('annulation par le chauffeur, sécurité entre véhicules, onglet Problème
 
 test('page chauffeur : signaler, compte à rebours, réparation avec facture, annulation (Chromium, serveur simulé)', async () => {
   const { chromium } = require('playwright');
-  const RACINE = path.join(__dirname, '..'), API = 'https://serveur.test/exec';
+  const RACINE = path.join(__dirname, '..'), API = 'https://script.google.com/macros/s/ESSAI/exec';
   const g = preparer('2026-12-19');
   const srv = http.createServer((q, r) => {
     const f = path.join(RACINE, q.url === '/' ? 'index.html' : q.url.split('?')[0]);

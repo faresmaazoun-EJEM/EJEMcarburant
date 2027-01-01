@@ -58,7 +58,7 @@ test('serveur : IA en panne à l\'envoi = plein enregistré quand même ; lectur
 });
 
 const RACINE = path.join(__dirname, '..');
-const API = 'https://serveur.test/exec';
+const API = 'https://script.google.com/macros/s/ESSAI/exec';
 const photoPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const ACCUEIL = {
   chauffeur: { prenom: 'Nidhal' },

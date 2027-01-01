@@ -29,16 +29,33 @@
   async function api(action, q = {}) {
     if (!window.API_URL) throw new Error('Serveur non configuré : prévenir l\'administrateur');
     let j;
+    // Délai maximum : sans lui, un appel bloqué chez Google laisse le chauffeur devant « Envoi… » sans fin. Les envois de photos ont plus de temps.
+    const ctl = new AbortController(), fin = setTimeout(() => ctl.abort(), window.DELAI_MAX || (['enregistrer', 'modifier', 'envoyerDocument', 'signaler', 'reparer'].includes(action) ? 120000 : 60000));
     try {
-      const r = await fetch(window.API_URL, { method: 'POST', body: JSON.stringify({ action, jeton, ...q }) });
+      const r = await fetch(window.API_URL, { method: 'POST', body: JSON.stringify({ action, jeton, ...q }), signal: ctl.signal });
       j = await r.json();
-    } catch (e) { const x = new Error('Pas de réseau'); x.horsLigne = true; throw x; }
+    } catch (e) {
+      const lent = ctl.signal.aborted, x = new Error(lent ? 'Le serveur met trop de temps à répondre : réessaie dans un moment.' : 'Pas de réseau');
+      x.horsLigne = true; x.lent = lent; throw x;
+    } finally { clearTimeout(fin); }
     if (!j.ok) {
+      // La même demande est encore en train de se faire chez Google : rien à refaire, on redemande un peu plus tard.
+      if (j.erreur === 'ENCOURS') { const x = new Error('Ton envoi est en cours d\'enregistrement : attends une minute puis réessaie.'); x.horsLigne = true; x.lent = true; throw x; }
       if (j.erreur === 'SESSION') { jeton = null; stock.set('jeton', null); login(); throw new Error('Session expirée : reconnecte-toi'); }
       throw new Error(j.erreur);
     }
     return j;
   }
+  /** Numéro d'un envoi : renvoyé tel quel si la réponse n'est pas arrivée, le serveur ne fait rien deux fois. */
+  const numero = () => Date.now().toString(36) + '-' + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  /** Signalement, réparation, document : le même contenu renvoyé garde le même numéro jusqu'à la réponse. */
+  const envois = {};
+  async function envoyerUneFois(action, q) {
+    const k = action + JSON.stringify(q), id = envois[k] || (envois[k] = numero());
+    try { const r = await api(action, { ...q, envoi_id: id }); delete envois[k]; return r; }
+    catch (e) { if (!e.horsLigne) delete envois[k]; throw e; }
+  }
+  const relancer = (e, sinon) => e.lent ? 'Le serveur met trop de temps à répondre. Touche encore le bouton : rien ne sera envoyé deux fois.' : e.horsLigne ? sinon : e.message;
   async function attendre(texte, f) {
     const w = document.createElement('div'); w.className = 'wait'; w.textContent = texte; document.body.append(w);
     try { return await f(); } finally { w.remove(); }
@@ -76,7 +93,7 @@
     if (Date.now() - visagesLe < 600000) return;
     visagesLe = Date.now();
     try { gens = (await api('visages')).gens; stock.set('visages', JSON.stringify(gens)); }
-    catch (e) { visagesLe = 0; if (gens) return; err = e.horsLigne ? 'Pas de réseau' : e.message; visagesLe = Date.now(); }
+    catch (e) { visagesLe = 0; if (gens) return; err = e.message; visagesLe = Date.now(); }
     // Le chauffeur a pu toucher son visage ou se connecter pendant la lecture : on ne redessine que l'écran des visages.
     if (!jeton && !qui) login();
   }
@@ -93,7 +110,7 @@
         connexionEnCours = true;
         try {
           data = rangerPhoto(await attendre('Connexion…', () => api('connexion_visage', { id: qui, pin, photo: photoGardee().v || '' })));
-          jeton = data.jeton; mail = data.mail; stock.set('jeton', jeton); stock.set('mail', mail); pin = ''; qui = null;
+          jeton = data.jeton; mail = data.mail; stock.set('jeton', jeton); stock.set('mail', mail); perime = ''; garderDonnees(); pin = ''; qui = null;
           return accueil();
         } catch (e) { err = e.message; visagesLe = 0; }
         finally { connexionEnCours = false; }
@@ -115,19 +132,33 @@
   }
 
   /* ---------- Accueil ---------- */
+  // Chiffres affichés : '' = à jour, 'maj' = ceux du dernier passage pendant qu'on relit, sinon la raison pour laquelle ils n'ont pas pu être relus.
+  let perime = '';
+  /** Copie (sans la photo du véhicule) : l'appli s'ouvre tout de suite, même sans réseau. */
+  const garderDonnees = () => stock.set('donnees', JSON.stringify({ mail, data: { ...data, jeton: undefined, vehicule: { ...data.vehicule, photo: null } } }));
+  const donneesGardees = () => { try { const c = JSON.parse(stock.get('donnees') || 'null'); return c && c.mail === mail && c.data && c.data.vehicule ? c.data : null; } catch { return null; } };
+  const lireAccueil = async () => { const j = jeton, d = await api('accueil', { photo: photoGardee().v || '' }); if (j !== jeton) throw new Error(''); data = rangerPhoto(d); perime = ''; garderDonnees(); };
+  /** Relit l'accueil sans bloquer l'écran ; il n'est redessiné que si le chauffeur y est encore. */
+  async function rafraichir() {
+    try { await lireAccueil(); } catch (e) { if (!jeton || !data) return; perime = e.horsLigne && !e.lent ? 'reseau' : e.message || 'reseau'; }
+    if (document.getElementById('perime')) { const y = window.scrollY; afficherAccueil(); window.scrollTo(0, y); }
+    else if (!perime) vider();
+  }
   async function accueil(recharger) {
-    let horsLigne = false;
+    if (!data && !recharger) {
+      const c = donneesGardees();
+      if (c) { data = rangerPhoto(c); perime = 'maj'; afficherAccueil(); rafraichir(); return; }
+    }
     if (recharger || !data) {
-      try {
-        data = rangerPhoto(await attendre('Chargement…', () => api('accueil', { photo: photoGardee().v || '' })));
-        // Copie (sans la photo du véhicule) pour ouvrir l'appli sans réseau.
-        stock.set('donnees', JSON.stringify({ mail, data: { ...data, vehicule: { ...data.vehicule, photo: null } } }));
-      } catch (e) {
-        let c = null; try { c = JSON.parse(stock.get('donnees') || 'null'); } catch { }
-        if (e.horsLigne && c && c.mail === mail) { data = rangerPhoto(c.data); horsLigne = true; }
-        else { if (jeton) { A.innerHTML = `<div class="c" style="margin:20px">${esc(e.message)}</div>`; } return; }
+      try { await attendre('Chargement…', lireAccueil); } catch (e) {
+        const c = e.horsLigne && donneesGardees();
+        if (c) { data = rangerPhoto(c); perime = e.lent ? e.message : 'reseau'; }
+        else { if (jeton) A.innerHTML = `<div class="c" style="margin:20px">${esc(e.message)}<button class="btn sec" id="re">Réessayer</button></div>`; const re = document.getElementById('re'); if (re) re.onclick = () => accueil(true); return; }
       }
     }
+    afficherAccueil();
+  }
+  function afficherAccueil() {
     const v = data.vehicule, vd = data.vidange, m = data.mois, ch = v.type === 'chariot', u = ch ? 'h' : 'km';
     const photo = v.photo ? `<div class="c photo"><img src="${v.photo}" alt="${esc(v.nom)}"></div>` : '';
     const prof = profil();
@@ -141,13 +172,13 @@
     const docs = `<div class="c"><h3>Mon ${ch ? 'chariot' : 'camion'}</h3><div class="doc">${data.docs.map((d) => `<span>${esc(d.nom)}</span><span class="pill ${d.etat === 'avalider' ? 'info' : d.jours < 0 ? 'bad' : d.jours <= 30 ? 'warn' : 'ok'}">${d.etat === 'avalider' ? 'à valider' : d.jours < 0 ? 'échue' : d.jours + ' j'}</span>`).join('')}<span>Prochaine vidange</span><span class="pill ${vd.etat}">${nf(vd.prochaine)} ${u}</span></div></div>`;
     const h = data.hist.filter((x) => x.conso != null), mx = Math.max(v.objectif, ...h.map((x) => x.conso)) * 1.15;
     const graph = ch || !h.length ? '' : `<div class="c"><h3>Mes L/100 km sur 6 mois</h3><div class="chart"><i class="obj" style="bottom:${v.objectif / mx * 92}px"></i>${data.hist.map((x) => `<div>${x.conso == null ? '' : `<b style="font-size:11px;color:var(--ink)">${nf(x.conso, 1)}</b><span style="height:${x.conso / mx * 92}px;${x.conso > v.objectif ? 'background:var(--warn)' : ''}"></span>`}${MOIS[+x.mois.slice(5, 7) - 1]}</div>`).join('')}</div><div class="mut">Ligne rouge : objectif</div></div>`;
-    const hl = horsLigne ? '<div class="alert warn">📵 Pas de réseau : chiffres du dernier chargement. Tu peux quand même préparer un plein.</div>' : '';
+    const hl = !perime ? '' : `<div class="alert ${perime === 'maj' ? 'info' : 'warn'}" id="perime">${perime === 'maj' ? 'Chiffres de ton dernier passage, mise à jour en cours…' : perime === 'reseau' ? '📵 Pas de réseau : chiffres du dernier chargement. Tu peux quand même préparer un plein.' : 'Chiffres du dernier chargement. ' + esc(perime)}</div>`;
     cadre('a', hl + bandeauAttente() + blocProblemes() + prof + photo + vid + sc + carte + budget + conso + act + docs + graph);
     const lien = document.getElementById('vers-docs'); if (lien) lien.onclick = () => documents();
     A.querySelectorAll('[data-att]').forEach((b) => b.onclick = () => reprendre(b.dataset.att));
     brancherProblemes();
-    brancherPush(horsLigne);
-    if (!horsLigne) vider();
+    brancherPush(!!perime);
+    if (!perime) vider();
   }
 
   /* ---------- Nouveau plein ---------- */
@@ -236,7 +267,7 @@
           remplace = c.doublon.id;
         }
       }
-      const q = { id: s.id, type: s.type, valeurs: s.valeurs, ia: s.ia, ticket: s.ticket, compteurPhoto: s.compteur, sources: s.src, empreintes: s.emp, remplace: typeof remplace === 'string' ? remplace : undefined };
+      const q = { envoi_id: s.id ? undefined : (s.envoi_id = s.envoi_id || numero()), id: s.id, type: s.type, valeurs: s.valeurs, ia: s.ia, ticket: s.ticket, compteurPhoto: s.compteur, sources: s.src, empreintes: s.emp, remplace: typeof remplace === 'string' ? remplace : undefined };
       const r = await attendre('Envoi…', () => api(s.id ? 'modifier' : 'enregistrer', q));
       if (s.att) majAttente(s.att, null);
       cadre('p', `<div class="c" style="text-align:center;padding:24px"><div class="bravo"><img class="mascotte" src="icon-192.png" alt=""><span class="coche">${r.statut === 'Validé' ? '✓' : '🔎'}</span></div><h2 style="margin:6px 0">${s.id ? 'Correction enregistrée, à vérifier' : r.statut === 'Validé' ? 'Enregistré' : 'Enregistré, à vérifier'}</h2>
@@ -245,8 +276,8 @@
       document.getElementById('ok').onclick = () => accueil(true);
       victoire();
     } catch (e) {
-      if (e.horsLigne && !s.id) return mettreEnAttente(false);
-      formulaire(e.message === 'DOUBLON' ? 'Ce ticket existe déjà.' : e.horsLigne ? 'Pas de réseau : réessaie plus tard.' : e.message);
+      if (e.horsLigne && !s.id) return mettreEnAttente(false, e.lent);
+      formulaire(e.message === 'DOUBLON' ? 'Ce ticket existe déjà.' : e.lent ? 'Le serveur met trop de temps à répondre. Regarde dans Historique si ta correction est passée avant de recommencer.' : e.horsLigne ? 'Pas de réseau : réessaie plus tard.' : e.message);
     }
   }
 
@@ -261,12 +292,12 @@
     ecrireAttente(l);
   }
   /** Garde le plein en cours sur le téléphone : à envoyer tout seul (chiffres remplis) ou brouillon à terminer. */
-  function mettreEnAttente(brouillon) {
+  function mettreEnAttente(brouillon, lent) {
     const s = saisie, l = attente().filter((x) => x.cle !== s.att);
-    l.push({ cle: s.att || Date.now().toString(36), mail, type: s.type, valeurs: s.valeurs, ia: s.ia, ticket: s.ticket, compteur: s.compteur, src: s.src, emp: s.emp, brouillon: !!brouillon, erreur: '' });
+    l.push({ cle: s.att || Date.now().toString(36), envoi_id: s.envoi_id || numero(), mail, type: s.type, valeurs: s.valeurs, ia: s.ia, ticket: s.ticket, compteur: s.compteur, src: s.src, emp: s.emp, brouillon: !!brouillon, erreur: '' });
     if (!ecrireAttente(l)) return formulaire('Mémoire du téléphone pleine : envoie d\'abord les pleins en attente.');
     cadre('p', `<div class="c" style="text-align:center;padding:24px"><div style="font-size:44px">⏳</div><h2 style="margin:6px 0">${brouillon ? 'Plein gardé pour plus tard' : 'En attente d\'envoi'}</h2>
-      <p class="mut">${brouillon ? 'Tes photos sont gardées. Termine-le depuis l\'accueil quand tu auras du réseau.' : 'Pas de réseau : il partira tout seul dès que le réseau revient, l\'appli ouverte.'}</p>
+      <p class="mut">${brouillon ? 'Tes photos sont gardées. Termine-le depuis l\'accueil quand tu auras du réseau.' : lent ? 'Le serveur met du temps à répondre. Ton plein est gardé sur ce téléphone et l\'appli vérifie toute seule qu\'il est bien enregistré : ne le refais pas.' : 'Pas de réseau : il partira tout seul dès que le réseau revient, l\'appli ouverte.'}</p>
       <button class="btn" id="ok">Retour au tableau de bord</button></div>`);
     document.getElementById('ok').onclick = () => accueil();
   }
@@ -274,7 +305,7 @@
   function reprendre(cle) {
     const x = attente().find((y) => y.cle === cle);
     if (!x) return accueil();
-    saisie = { att: x.cle, type: x.type, ticket: x.ticket, compteur: x.compteur, valeurs: x.valeurs, ia: x.ia, src: x.src || {}, emp: x.emp || {} };
+    saisie = { att: x.cle, envoi_id: x.erreur ? undefined : x.envoi_id, type: x.type, ticket: x.ticket, compteur: x.compteur, valeurs: x.valeurs, ia: x.ia, src: x.src || {}, emp: x.emp || {} };
     formulaire(x.erreur || '');
   }
   function bandeauAttente() {
@@ -293,7 +324,7 @@
     try {
       for (const x of l) {
         try {
-          await api('enregistrer', { type: x.type, valeurs: x.valeurs, ia: x.ia, ticket: x.ticket, compteurPhoto: x.compteur, sources: x.src, empreintes: x.emp });
+          await api('enregistrer', { envoi_id: x.envoi_id || undefined, type: x.type, valeurs: x.valeurs, ia: x.ia, ticket: x.ticket, compteurPhoto: x.compteur, sources: x.src, empreintes: x.emp });
           majAttente(x.cle, null); change = true; victoire();
         } catch (e) {
           if (e.horsLigne) break;
@@ -397,10 +428,10 @@
       if (!e.date) return formDoc('Indique la date.');
       if (perm && !e.cats.length) return formDoc('Coche au moins une catégorie.');
       try {
-        const r = await attendre('Envoi…', () => api('envoyerDocument', { k: d.k, date: e.date, categories: e.cats, photo: e.photo, photo2: e.photo2, ia: e.ia }));
+        const r = await attendre('Envoi…', () => envoyerUneFois('envoyerDocument', { k: d.k, date: e.date, categories: e.cats, photo: e.photo, photo2: e.photo2, ia: e.ia }));
         docs = r.docs; data.reste = docs.filter((x) => x.etat === 'manquant' || x.etat === 'echu').map((x) => x.nom);
         listeDocs(d.nom + ' envoyé. L\'administrateur va le vérifier.');
-      } catch (er) { formDoc(er.message); }
+      } catch (er) { formDoc(relancer(er, 'Pas de réseau : réessaie dans un moment.')); }
     };
   }
 
@@ -465,7 +496,7 @@
       if (!g.pbs.length) return formSignal('Coche au moins un problème (étape 2).');
       if (g.pbs.includes('Autre') && !g.details.trim()) return formSignal('Tu as coché « Autre » : explique le problème (étape 4).');
       try {
-        const r = await attendre('Envoi…', () => api('signaler', { urgence: g.urgence, problemes: g.pbs, photos: g.photos, details: g.details, compteur: g.compteur }));
+        const r = await attendre('Envoi…', () => envoyerUneFois('signaler', { urgence: g.urgence, problemes: g.pbs, photos: g.photos, details: g.details, compteur: g.compteur }));
         data.problemes = [r.probleme, ...(data.problemes || [])];
         const x = r.probleme, b = barre(x);
         cadre('a', `<div class="c" style="text-align:center;padding:24px"><div style="font-size:44px">📨</div><h2 style="margin:6px 0">Signalement envoyé</h2>
@@ -473,7 +504,7 @@
           <div class="c" style="text-align:left"><div class="row"><b>À réparer avant le ${fd(x.echeance)}</b><span class="pill ${b.cl}">${b.t}</span></div>${b.html}<div class="mut">Une fois réparé, reviens ici et touche « Réparation effectuée ».</div></div>
           <button class="btn" id="ok">Retour à l'accueil</button></div>`);
         document.getElementById('ok').onclick = () => accueil();
-      } catch (e) { formSignal(e.horsLigne ? 'Pas de réseau : réessaie dans un moment, ou appelle le bureau si c\'est urgent.' : e.message); }
+      } catch (e) { formSignal(relancer(e, 'Pas de réseau : réessaie dans un moment, ou appelle le bureau si c\'est urgent.')); }
     };
   }
 
@@ -523,13 +554,13 @@
       if (!r.factures.length) return formReparation('Ajoute la facture (photo ou PDF).');
       if (!(parseFloat(String(r.montant).replace(/\s/g, '').replace(',', '.')) > 0)) return formReparation('Indique le montant de la facture.');
       try {
-        const x = await attendre('Envoi de la facture…', () => api('reparer', { id: r.x.id, factures: r.factures.map(({ b64, mime }) => ({ b64, mime })), montant: r.montant, garage: r.garage, travaux: r.travaux, compteur: r.compteur }));
+        const x = await attendre('Envoi de la facture…', () => envoyerUneFois('reparer', { id: r.x.id, factures: r.factures.map(({ b64, mime }) => ({ b64, mime })), montant: r.montant, garage: r.garage, travaux: r.travaux, compteur: r.compteur }));
         data.problemes = x.problemes.filter((p) => p.statut === 'Ouvert');
         cadre('a', `<div class="c" style="text-align:center;padding:24px"><div class="bravo"><img class="mascotte" src="icon-192.png" alt=""><span class="coche">✓</span></div><h2 style="margin:6px 0">Problème résolu</h2>
           <p class="mut">Réparation enregistrée, facture envoyée au bureau. Le signalement est clôturé. Bravo !</p><button class="btn" id="ok">Retour à l'accueil</button></div>`);
         document.getElementById('ok').onclick = () => accueil(true);
         victoire();
-      } catch (e) { formReparation(e.horsLigne ? 'Pas de réseau : réessaie dans un moment.' : e.message); }
+      } catch (e) { formReparation(relancer(e, 'Pas de réseau : réessaie dans un moment.')); }
     };
   }
 
@@ -549,10 +580,10 @@
       if (!a.motif) return formAnnulation('Choisis une raison.');
       if (a.motif === 'Autre' && !a.texte.trim()) return formAnnulation('Explique pourquoi tu annules.');
       try {
-        const x = await attendre('Annulation…', () => api('annulerProbleme', { id: a.x.id, motif: a.motif, texte: a.texte }));
+        const x = await attendre('Annulation…', () => envoyerUneFois('annulerProbleme', { id: a.x.id, motif: a.motif, texte: a.texte }));
         data.problemes = x.problemes.filter((p) => p.statut === 'Ouvert');
         accueil();
-      } catch (e) { formAnnulation(e.message); }
+      } catch (e) { formAnnulation(relancer(e, 'Pas de réseau : réessaie dans un moment.')); }
     };
   }
 
