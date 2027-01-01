@@ -83,10 +83,10 @@ function installer() {
   Logger.log('Registre : ' + ss.getUrl());
 }
 
-/** Fixe ou change le PIN d'un chauffeur. Le hash sert à la connexion ; le PIN est aussi gardé pour l'admin (demande de Fares : le registre est privé). */
+/** Fixe ou change le PIN d'un chauffeur (appelé par adminPin, qui contrôle le compte). Le hash sert à la connexion ; le PIN est aussi gardé pour l'admin (demande de Fares : le registre est privé). */
 /** Code du chauffeur : son numéro de CIN (8 chiffres, jamais gardé en clair) ou un code personnalisé de 4 à 6 chiffres (visible dans l'admin). */
 function estCin_(pin) { return /^\d{8}$/.test(String(pin)); }
-function definirPin(email, pin) {
+function definirPin_(email, pin) {
   if (!/^\d{4,6}$/.test(String(pin)) && !estCin_(pin)) throw new Error('Le code doit faire 8 chiffres (CIN) ou 4 à 6 chiffres');
   var sel = Utilities.getUuid();
   majLigne_('Chauffeurs', 'email', norm_(email), { pin_hash: hash_(sel, pin), sel: sel, pin: estCin_(pin) ? '' : String(pin), code_source: estCin_(pin) ? 'CIN' : 'perso', echecs: 0, bloque_jusqua: '' });
@@ -100,7 +100,7 @@ function doPost(e) {
   var r;
   try {
     var q = JSON.parse(e.postData.contents);
-    var actions = { visages: visages_, connexion_visage: connexionVisage_, connexion: connexion_, accueil: accueil_, lire: lire_, controler: controler_, enregistrer: enregistrer_, modifier: modifier_,
+    var actions = { visages: visages_, connexion_visage: connexionVisage_, accueil: accueil_, lire: lire_, controler: controler_, enregistrer: enregistrer_, modifier: modifier_,
       annuler: annuler_, historique: historique_, documents: documents_, lireDocument: lireDocument_, envoyerDocument: envoyerDocument_,
       problemes: problemes_, signaler: signaler_, reparer: reparer_, annulerProbleme: annulerProbleme_, push: push_, notifs: notifs_ };
     if (!actions[q.action]) throw new Error('Action inconnue');
@@ -139,13 +139,6 @@ function connexionVisage_(q) {
   var c = lire_onglet_('Chauffeurs').filter(function (x) { return x.statut === 'Actif' && x.pin_hash && idVisage_(x) === String(q.id || ''); })[0];
   if (!c) throw new Error('Chauffeur introuvable : appelle le bureau');
   return verifierCode_(c, q.pin, 'Code incorrect', q.photo);
-}
-
-/** Ancienne connexion par e-mail : gardée pour un téléphone qui a encore la page d'avant la v4.11. */
-function connexion_(q) {
-  var c = trouver_('Chauffeurs', 'email', norm_(q.email));
-  if (!c || c.statut !== 'Actif') throw new Error('E-mail ou code incorrect');
-  return verifierCode_(c, q.pin, 'E-mail ou code incorrect', q.photo);
 }
 
 /** Contrôle le code (5 erreurs = 15 minutes de blocage pour ce chauffeur) puis ouvre une session de 30 jours. */

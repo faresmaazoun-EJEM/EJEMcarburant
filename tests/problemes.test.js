@@ -14,14 +14,14 @@ function preparer(jour) {
   g.ajouter_('Vehicules', { id: '3', nom: 'Iveco Daily', immat: '4212 TU 240', type: 'camion', unite: 'km', compteur: '115752', statut: 'Actif' });
   g.ajouter_('Chauffeurs', { email: 'moheddine@ejem.tn', prenom: 'Moheddine', nom: 'Dhaouadi', vehicule_id: '7', statut: 'Actif' });
   g.ajouter_('Chauffeurs', { email: 'nidhal@ejem.tn', prenom: 'Nidhal', nom: 'B', vehicule_id: '3', statut: 'Actif' });
-  g.definirPin('moheddine@ejem.tn', '1234'); g.definirPin('nidhal@ejem.tn', '5678');
+  g.definirPin_('moheddine@ejem.tn', '1234'); g.definirPin_('nidhal@ejem.tn', '5678');
   return g;
 }
 const photo = Buffer.from('jpeg').toString('base64');
 
 test('signalement : e-mail à emballages@, objet demandé, photos jointes, compte à rebours selon l\'urgence', () => {
   const g = preparer('2026-12-19');
-  const j = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' }).jeton;
+  const j = g.entrer('moheddine@ejem.tn', '1234').jeton;
   const ref = g.appel({ action: 'problemes', jeton: j });
   assert.deepEqual(ref.urgences.map((u) => [u.k, u.delai]), [['panne', 1], ['urgent', 7], ['mois', 30]]);
   assert.match(ref.urgences[0].texte, /immédiatement/);
@@ -48,7 +48,7 @@ test('signalement : e-mail à emballages@, objet demandé, photos jointes, compt
 
 test('rappel chaque semaine après le délai, jusqu\'à la clôture', () => {
   const g = preparer('2026-12-19');
-  const j = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' }).jeton;
+  const j = g.entrer('moheddine@ejem.tn', '1234').jeton;
   const id = g.appel({ action: 'signaler', jeton: j, urgence: 'urgent', problemes: ['Crevaison'] }).probleme.id;
   const rappels = () => g.mails.filter((m) => /^\[RAPPEL/.test(m.subject));
   const jour = (d) => { g.aujourdhui_ = () => d; g.alertesQuotidiennes(); };
@@ -71,8 +71,8 @@ test('rappel chaque semaine après le délai, jusqu\'à la clôture', () => {
 
 test('annulation par le chauffeur, sécurité entre véhicules, onglet Problèmes de l\'admin', () => {
   const g = preparer('2026-12-19');
-  const j = g.appel({ action: 'connexion', email: 'moheddine@ejem.tn', pin: '1234' }).jeton;
-  const autre = g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '5678' }).jeton;
+  const j = g.entrer('moheddine@ejem.tn', '1234').jeton;
+  const autre = g.entrer('nidhal@ejem.tn', '5678').jeton;
   const id = g.appel({ action: 'signaler', jeton: j, urgence: 'mois', problemes: ['Rétroviseur cassé'], photos: [photo] }).probleme.id;
   assert.equal(g.appel({ action: 'annulerProbleme', jeton: autre, id, motif: 'Signalé par erreur' }).erreur, 'Signalement introuvable');
   assert.equal(g.appel({ action: 'annulerProbleme', jeton: j, id, motif: 'Autre' }).erreur, 'Explique pourquoi tu annules');

@@ -18,8 +18,9 @@ function admin_() {
   return e;
 }
 
+/** Un visiteur sans compte ejem.tn reçoit du texte simple, jamais une page HtmlService (tests/acces.test.js). */
 function pageAdmin_() {
-  try { admin_(); } catch (e) { return HtmlService.createHtmlOutput('<p style="font-family:sans-serif">Accès réservé aux comptes ejem.tn (EJEM TooLs).</p>'); }
+  try { admin_(); } catch (e) { return ContentService.createTextOutput('Accès réservé aux comptes ejem.tn (EJEM TooLs).'); }
   return HtmlService.createHtmlOutputFromFile('Admin').setTitle('EJEM Carburant – Admin')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1').setFaviconUrl('https://faresmaazoun-ejem.github.io/EJEMcarburant/icon-192.png');
 }
@@ -217,7 +218,7 @@ function adminEnregistrerChauffeur(c, ancienEmail) {
   journal_(qui, 'chauffeur', email);
 }
 
-function adminPin(email, pin) { var qui = admin_(); definirPin(email, pin); journal_(qui, 'code changé', email); }
+function adminPin(email, pin) { var qui = admin_(); definirPin_(email, pin); journal_(qui, 'code changé', email); }
 /** Photo du chauffeur (carré JPEG), montrée sur l'écran de connexion de l'appli. */
 function adminPhotoChauffeur(email, base64) {
   var qui = admin_(); email = norm_(email);

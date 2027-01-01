@@ -9,18 +9,18 @@ function preparer(g) {
     compteur: '115649', reservoir: '90', objectif: '14.5', carte: '791351009788000602', solde_desire: '1500', solde: '1226.016', solde_date: '2026-12-05',
     vid_intervalle: '10000', vid_compteur: '106200', vid_date: '2026-06-14', doc_assurance: '2026-12-28', statut: 'Actif' });
   g.ajouter_('Chauffeurs', { email: 'nidhal@ejem.tn', prenom: 'Nidhal', nom: 'Zouaoui', vehicule_id: '3', statut: 'Actif' });
-  g.definirPin('Nidhal@ejem.tn', '1234');
+  g.definirPin_('Nidhal@ejem.tn', '1234');
 }
 const photo = Buffer.from('jpeg').toString('base64');
 
 test('connexion, lecture IA, plein validé automatiquement, e-mail, historique', () => {
   const g = google('2026-12-05'); preparer(g);
   g.props.GEMINI_KEY = 'cle-test';
-  const c = g.appel({ action: 'connexion', email: ' NIDHAL@ejem.tn', pin: '1234' });
+  const c = g.entrer(' NIDHAL@ejem.tn', '1234');
   assert.equal(c.ok, true, c.erreur);
   assert.equal(c.vehicule.age, 3); assert.equal(c.vehicule.carte, '0602'); assert.equal(c.vidange.etat, 'warn');
   g.majLigne_('Chauffeurs', 'email', 'nidhal@ejem.tn', { pin: '' });
-  g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '1234' });
+  g.entrer('nidhal@ejem.tn', '1234');
   assert.equal(g.trouver_('Chauffeurs', 'email', 'nidhal@ejem.tn').pin, '1234', 'PIN gardé pour l\'admin');
   assert.equal(JSON.stringify(c).includes('1234'), false, 'le PIN ne repart jamais vers la page chauffeur');
 
@@ -42,7 +42,7 @@ test('connexion, lecture IA, plein validé automatiquement, e-mail, historique',
 
 test('correction manuelle incohérente : à vérifier, et e-mail marqué', () => {
   const g = google('2026-12-05'); preparer(g);
-  const c = g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '1234' });
+  const c = g.entrer('nidhal@ejem.tn', '1234');
   const ia = { date: '2026-12-04', litres: 61.2, prix: 2.205, montant: 134.946, carte: '0602', compteur: 116119 };
   const e = g.appel({ action: 'enregistrer', jeton: c.jeton, type: 'Carburant', valeurs: Object.assign({}, ia, { montant: 124.946 }), ia, ticket: photo, compteurPhoto: photo });
   assert.equal(e.statut, 'À vérifier');
@@ -53,14 +53,14 @@ test('correction manuelle incohérente : à vérifier, et e-mail marqué', () =>
 
 test('mauvais PIN : 5 essais puis blocage 15 minutes', () => {
   const g = google('2026-12-05'); preparer(g);
-  for (let i = 0; i < 4; i++) assert.match(g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '0000' }).erreur, /essais? restants?/);
-  assert.match(g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '0000' }).erreur, /bloqué/);
-  assert.match(g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '1234' }).erreur, /15 minutes/);
+  for (let i = 0; i < 4; i++) assert.match(g.entrer('nidhal@ejem.tn', '0000').erreur, /essais? restants?/);
+  assert.match(g.entrer('nidhal@ejem.tn', '0000').erreur, /bloqué/);
+  assert.match(g.entrer('nidhal@ejem.tn', '1234').erreur, /15 minutes/);
 });
 
 test('chauffeur retiré, jeton inventé, mois verrouillé, photo manquante', () => {
   const g = google('2026-12-05'); preparer(g);
-  const c = g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '1234' });
+  const c = g.entrer('nidhal@ejem.tn', '1234');
   assert.equal(g.appel({ action: 'accueil', jeton: 'faux' }).erreur, 'SESSION');
   const base = { action: 'enregistrer', jeton: c.jeton, type: 'Carburant', ticket: photo, compteurPhoto: photo };
   assert.match(g.appel(Object.assign({}, base, { valeurs: { date: '2026-11-28', litres: 30, prix: 2.205, montant: 66.15, compteur: 116000 } })).erreur, /verrouillé/);
@@ -72,7 +72,7 @@ test('chauffeur retiré, jeton inventé, mois verrouillé, photo manquante', () 
 
 test('vidange : met à jour la dernière vidange du véhicule', () => {
   const g = google('2026-12-05'); preparer(g);
-  const c = g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '1234' });
+  const c = g.entrer('nidhal@ejem.tn', '1234');
   const e = g.appel({ action: 'enregistrer', jeton: c.jeton, type: 'Vidange', valeurs: { date: '2026-12-05', montant: 180, compteur: 116200 }, ticket: photo, compteurPhoto: photo });
   assert.equal(e.statut, 'Validé', e.erreur);
   const v = g.trouver_('Vehicules', 'id', '3');

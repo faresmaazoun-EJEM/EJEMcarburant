@@ -14,7 +14,7 @@ function preparer(jour, sansCles) {
   g.ajouter_('Chauffeurs', { email: 'mohamed@ejem.tn', prenom: 'Mohamed', nom: 'A', vehicule_id: '2', statut: 'Actif' });
   g.ajouter_('Chauffeurs', { email: 'moheddine@ejem.tn', prenom: 'Moheddine', nom: 'D', vehicule_id: '7', statut: 'Actif' });
   g.ajouter_('Chauffeurs', { email: 'nidhal@ejem.tn', prenom: 'Nidhal', nom: 'B', vehicule_id: '3', statut: 'Actif' });
-  ['mohamed', 'moheddine', 'nidhal'].forEach((p) => g.definirPin(p + '@ejem.tn', '1234'));
+  ['mohamed', 'moheddine', 'nidhal'].forEach((p) => g.definirPin_(p + '@ejem.tn', '1234'));
   if (!sansCles) { g.props.ONESIGNAL_APP_ID = 'app-ejem'; g.props.ONESIGNAL_KEY = 'cle-secrete'; }
   g.envois = []; g.lus = [];
   g.reponse = (corps) => ({ id: 'notif-' + (g.envois.length), errors: undefined });
@@ -28,7 +28,7 @@ function preparer(jour, sansCles) {
   };
   return g;
 }
-const jeton = (g, p) => g.appel({ action: 'connexion', email: p + '@ejem.tn', pin: '1234' }).jeton;
+const jeton = (g, p) => g.entrer(p + '@ejem.tn', '1234').jeton;
 
 test('le téléphone s\'abonne : l\'accueil donne l\'appli OneSignal, l\'admin passe en ✓', () => {
   const g = preparer('2026-12-20');

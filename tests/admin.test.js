@@ -12,7 +12,7 @@ function parc(auj = '2026-12-05') {
     carte: '791351009788000602', solde_desire: '1500', vid_intervalle: '10000', odoo_id: '3', compteur: '115000' });
   g.adminEnregistrerChauffeur({ email: 'Nidhal@ejem.tn', prenom: 'Nidhal', nom: 'Zouaoui', vehicule_id: id }, '');
   g.adminPin('nidhal@ejem.tn', '1234');
-  const c = g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '1234' });
+  const c = g.entrer('nidhal@ejem.tn', '1234');
   assert.equal(c.ok, true, c.erreur);
   const plein = (v) => g.appel({ action: 'enregistrer', jeton: c.jeton, type: 'Carburant', ticket: photo, compteurPhoto: photo,
     valeurs: Object.assign({ date: auj, litres: 40, prix: 2.205, montant: 88.2, carte: '0602' }, v) });
@@ -23,7 +23,7 @@ test('accès réservé aux comptes ejem.tn, page admin servie seulement à eux',
   const { g } = parc();
   g.utilisateur = '';
   assert.throws(() => g.adminDonnees(), /réservé/);
-  assert.match(g.doGet().html, /réservé/);
+  assert.match(g.doGet().t, /réservé/);
   g.utilisateur = 'pirate@gmail.com';
   assert.throws(() => g.adminPin('nidhal@ejem.tn', '0000'), /réservé/);
   g.utilisateur = 'houda@ejem.tn';
@@ -218,17 +218,17 @@ test('chariot : assurance seulement ; rappels d\'échéance aussi au chauffeur',
 test('e-mail pour chaque action : plein avec 2 photos et chiffres IA, PIN faux et blocage, pas de connexion', () => {
   const { g, plein } = parc();
   g.mails.length = 0;
-  g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '1234' });
+  g.entrer('nidhal@ejem.tn', '1234');
   assert.equal(g.mails.length, 0, 'pas d\'e-mail pour une connexion réussie');
   plein({ compteur: 115400, station: 'Total Radès' });
   let m = g.mails[0];
   assert.equal(m.attachments.length, 2); assert.equal(m.cc, 'nidhal@ejem.tn');
   assert.match(m.subject, /Plein 88\.200 DT · Nidhal/); assert.match(m.htmlBody, /Total Radès/); assert.match(m.htmlBody, /Envoyé le/);
-  g.appel({ action: 'enregistrer', jeton: g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '1234' }).jeton, type: 'Carburant', ticket: photo, compteurPhoto: photo,
+  g.appel({ action: 'enregistrer', jeton: g.entrer('nidhal@ejem.tn', '1234').jeton, type: 'Carburant', ticket: photo, compteurPhoto: photo,
     ia: { montant: 90 }, valeurs: { date: '2026-12-05', litres: 40, prix: 2.205, montant: 88.2, carte: '0602', compteur: 115800 } });
   assert.match(g.mails[g.mails.length - 1].htmlBody, /lu par l'IA : 90/);
   g.mails.length = 0;
-  for (let i = 0; i < 5; i++) g.appel({ action: 'connexion', email: 'nidhal@ejem.tn', pin: '9999' });
+  for (let i = 0; i < 5; i++) g.entrer('nidhal@ejem.tn', '9999');
   assert.equal(g.mails.length, 5);
   assert.match(g.mails[0].subject, /Code faux/); assert.equal(g.mails[0].cc, '');
   assert.match(g.mails[4].subject, /Compte bloqué/);

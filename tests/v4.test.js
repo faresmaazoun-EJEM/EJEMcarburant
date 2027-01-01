@@ -14,7 +14,7 @@ function parc(auj = '2026-12-05') {
     carte: '0107', solde_desire: '500', vid_intervalle: '10000', compteur: '115000' });
   g.adminEnregistrerChauffeur({ email: 'riadh@ejem.tn', prenom: 'Riadh', nom: 'S', vehicule_id: id }, '');
   g.adminPin('riadh@ejem.tn', '1234');
-  const c = g.appel({ action: 'connexion', email: 'riadh@ejem.tn', pin: '1234' });
+  const c = g.entrer('riadh@ejem.tn', '1234');
   const val = (v) => Object.assign({ date: auj, litres: 40, prix: 2.205, montant: 88.2, carte: '0107' }, v);
   const plein = (v, x) => g.appel(Object.assign({ action: 'enregistrer', jeton: c.jeton, type: 'Carburant', ticket: photo, compteurPhoto: photo, valeurs: val(v) }, x));
   const veh = () => g.trouver_('Vehicules', 'id', String(id));
@@ -151,7 +151,7 @@ test('sessions : un nouveau PIN ferme les sessions ; les sessions expirées sont
   assert.equal(g.appel({ action: 'accueil', jeton: c.jeton }).ok, true);
   g.adminPin('riadh@ejem.tn', '5678');
   assert.equal(g.appel({ action: 'accueil', jeton: c.jeton }).erreur, 'SESSION');
-  const c2 = g.appel({ action: 'connexion', email: 'riadh@ejem.tn', pin: '5678' });
+  const c2 = g.entrer('riadh@ejem.tn', '5678');
   g.nettoyerSessions_();
   const s = g.lire_onglet_('Sessions').filter((x) => x.jeton); // Sheets n'inclut pas les lignes vidées en fin d'onglet
   assert.equal(s.length, 1); assert.equal(s[0].jeton, c2.jeton);

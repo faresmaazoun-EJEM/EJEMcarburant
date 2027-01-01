@@ -8,8 +8,8 @@ function preparer() {
   ['3', '4', '7'].forEach((id) => g.ajouter_('Vehicules', { id, nom: 'Camion ' + id, immat: id + ' TU', type: 'camion', unite: 'km', annee_modele: '2023', compteur: '1000', vid_intervalle: '10000', vid_compteur: '900', statut: id === '7' ? 'Retiré' : 'Actif' }));
   [['nidhal', '3', 'Actif'], ['riadh', '4', 'Actif'], ['parti', '4', 'Retiré'], ['sansvehicule', '', 'Actif'], ['retire', '7', 'Actif'], ['sanscode', '3', 'Actif']]
     .forEach(([p, v, s]) => g.ajouter_('Chauffeurs', { email: p + '@ejem.tn', prenom: p, nom: 'Zouaoui', tel: '55028025', vehicule_id: v, statut: s }));
-  ['nidhal', 'parti', 'sansvehicule', 'retire'].forEach((p) => g.definirPin(p + '@ejem.tn', '01234567'));
-  g.definirPin('riadh@ejem.tn', '4321');
+  ['nidhal', 'parti', 'sansvehicule', 'retire'].forEach((p) => g.definirPin_(p + '@ejem.tn', '01234567'));
+  g.definirPin_('riadh@ejem.tn', '4321');
   g.utilisateur = 'contact@ejem.tn';
   return g;
 }
@@ -32,14 +32,14 @@ test('connexion par visage : CIN accepté, jamais écrit en clair, session valab
   assert.equal(g.appel({ action: 'connexion_visage', id: id(g, 'riadh'), pin: '4321' }).ok, true, 'code personnalisé accepté en attendant le CIN');
 });
 
-test('5 erreurs bloquent ce chauffeur seulement ; identifiant inconnu refusé ; ancienne page toujours acceptée', () => {
+test('5 erreurs bloquent ce chauffeur seulement ; identifiant inconnu refusé ; ancienne connexion par e-mail fermée', () => {
   const g = preparer(), n = id(g, 'nidhal');
   for (let i = 0; i < 4; i++) assert.match(g.appel({ action: 'connexion_visage', id: n, pin: '00000000' }).erreur, /^Code incorrect .*restant/);
   assert.match(g.appel({ action: 'connexion_visage', id: n, pin: '00000000' }).erreur, /bloqué/);
   assert.match(g.appel({ action: 'connexion_visage', id: n, pin: '01234567' }).erreur, /15 minutes/);
   assert.equal(g.appel({ action: 'connexion_visage', id: id(g, 'riadh'), pin: '4321' }).ok, true);
   for (const x of ['', undefined, 'nidhal@ejem.tn']) assert.match(g.appel({ action: 'connexion_visage', id: x, pin: '01234567' }).erreur, /introuvable/);
-  assert.equal(g.appel({ action: 'connexion', email: 'riadh@ejem.tn', pin: '4321' }).ok, true);
+  assert.equal(g.entrer('riadh@ejem.tn', '4321').ok, true);
 });
 
 test('admin : photo du chauffeur, code de 7 chiffres refusé, passage du PIN au CIN qui efface le PIN', () => {
@@ -85,7 +85,7 @@ test('reprise d\'Odoo par EJEM Stock : CIN, photo, code personnalisé gardé, d�
 test('reprise d\'Odoo : un code CIN déjà connecté ne ferme pas la session, deux homonymes ne sont pas devinés', () => {
   const g = preparer(); g.props.STOCK_SHEET_ID = 'STOCK';
   g.majLigne_('Chauffeurs', 'email', 'riadh@ejem.tn', { code_source: '' }); // PIN d'avant la v4.11
-  const c = g.appel({ action: 'connexion', email: 'riadh@ejem.tn', pin: '4321' });
+  const c = g.entrer('riadh@ejem.tn', '4321');
   const T = ['id', 'employe_id', 'nom', 'sel', 'pin_hash', 'pin_source', 'actif', 'parti'];
   g.stock = [T, ['M3', '3', 'Riadh Zouaoui', 's', g.hash_('s', '07778889'), 'CIN', 'oui', ''], ['M1', '1', 'nidhal zouaoui', 's', 'x', 'CIN', 'oui', ''], ['M2', '2', 'nidhal b zouaoui', 's', 'y', 'CIN', 'oui', '']];
   const r = g.adminReprendreOdoo();
